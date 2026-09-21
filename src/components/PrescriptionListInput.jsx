@@ -165,7 +165,7 @@ export default function PrescriptionListInput({
                                 {/* Quantity */}
                                 <div className="md:col-span-2 space-y-1">
                                     <label htmlFor={inputPrefix + index + "-quantity"} className="block text-xs font-semibold text-slate-500 uppercase tracking-wider">
-                                        Dispensed qty
+                                        Planned clinic qty
                                     </label>
                                     <input
                                         type="number"
@@ -238,6 +238,7 @@ export default function PrescriptionListInput({
                                         value={item.notes || ''}
                                         onChange={(e) => handleChange(index, 'notes', e.target.value)}
                                     />
+                                    <p className="text-xs text-slate-500">Dose, frequency, and duration are required for clinical review. Stock changes only when dispensing is recorded separately.</p>
                                 </div>
                             </div>
                         </div>

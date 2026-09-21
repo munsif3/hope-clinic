@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-test('registration, booking, recovery, reviewed save, print privacy and phone lookup', async ({ page, context }, testInfo) => {
+test('registration, booking, durable resume, clinical completion, dispensing, print privacy and phone lookup', async ({ page, context }, testInfo) => {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     // All clinical writes are confined to the loopback demo. No real records.
@@ -18,6 +18,8 @@ test('registration, booking, recovery, reviewed save, print privacy and phone lo
     await page.getByRole('button', { name: 'Log In', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Today', exact: true })).toBeVisible();
     await expect(page.getByText('Local demo — synthetic records only.', { exact: false })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Today', exact: true })).toBeVisible(); // Approved account persists until explicit sign-out.
     await page.getByRole('button', { name: 'Open session', exact: true }).click();
     await expect(page.locator('summary').filter({ hasText: 'Clinic hours · 1 open sessions' })).toBeVisible();
 
@@ -45,25 +47,39 @@ test('registration, booking, recovery, reviewed save, print privacy and phone lo
     await page.locator('#notes').fill('PRIVATE SYNTHETIC BROWSER NOTE');
     await page.locator('#patientInstructions').fill('Synthetic handout instructions');
     await page.getByRole('button', { name: 'Add Prescription', exact: true }).click();
-    await page.getByLabel('Medication', { exact: true }).fill('Synthetic browser medicine');
+    await page.getByLabel('Medication', { exact: true }).fill('Synthetic Medicine');
+    await page.getByRole('button', { name: /Synthetic Medicine.*pcs/ }).first().click();
+    await page.getByLabel('Medicine quantity', { exact: true }).fill('3');
     await page.getByLabel('Dosage', { exact: true }).fill('Fixture dose');
     await page.getByLabel('Frequency', { exact: true }).fill('Fixture frequency');
     await page.getByLabel('Duration', { exact: true }).fill('Fixture duration');
+    await page.getByLabel('Notes / Instructions', { exact: true }).fill('Fixture directions');
+    await page.getByRole('button', { name: 'Save unfinished', exact: true }).click();
+    await expect(page.getByText('Unfinished consultation saved. Resume it from Visits or Today.', { exact: true })).toBeVisible();
+    await page.evaluate(() => sessionStorage.clear());
     await page.getByRole('link', { name: 'Return to Today', exact: true }).click();
+    await expect(page.getByRole('region', { name: 'Appointment agenda' }).getByText('In consultation', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Resume consultation', exact: true }).click();
     await expect(page).toHaveURL(consultationURL);
-    await page.getByRole('button', { name: 'Restore draft', exact: true }).click();
+    await page.getByRole('button', { name: 'Resume saved draft', exact: true }).click();
     await expect(page.locator('#diagnosis')).toHaveValue('Synthetic browser assessment');
     await expect(page.locator('#notes')).toHaveValue('PRIVATE SYNTHETIC BROWSER NOTE');
-    await page.getByRole('button', { name: 'Review & save', exact: true }).click();
+    await page.getByRole('button', { name: 'Review & finish', exact: true }).click();
     const review = page.getByRole('dialog', { name: 'Review consultation' });
     await expect(review).toBeVisible();
-    await review.getByRole('button', { name: 'Save visit record', exact: true }).click();
+    await review.getByRole('button', { name: 'Complete clinical visit', exact: true }).click();
     await expect(review).toBeVisible(); // Required treatment review must block submission.
     await review.getByRole('checkbox').check();
-    await review.getByRole('button', { name: 'Save visit record', exact: true }).click();
+    await review.getByRole('button', { name: 'Complete clinical visit', exact: true }).click();
     await expect(page).toHaveURL(/\/patients\/[^/?]+$/);
     const patientURL = page.url();
+    await expect(page.getByText('Pending · dispensing not recorded', { exact: true })).toBeVisible();
+    await page.getByRole('link', { name: 'Record dispensing', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Dispensing', exact: true })).toBeVisible();
+    await page.getByRole('checkbox').check();
+    await page.getByRole('button', { name: 'Record dispensing', exact: true }).click();
+    await expect(page).toHaveURL(patientURL);
+    await expect(page.getByText('Dispensed · stock recorded', { exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Print Visit', exact: true })).toHaveCount(1);
     await page.getByRole('link', { name: 'Print Visit', exact: true }).click();
     await expect(page.getByText('Synthetic handout instructions', { exact: true })).toBeVisible();

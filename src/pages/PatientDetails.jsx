@@ -11,6 +11,7 @@ import PatientSafetySummary from '../components/PatientSafetySummary';
 import PatientAppointments from '../components/PatientAppointments';
 import { patientIdentity } from '../utils/patients';
 import { compareVisits } from '../utils/consultations';
+import DispensingStatus from '../components/DispensingStatus';
 
 export default function PatientDetails() {
     const { id } = useParams();
@@ -20,6 +21,7 @@ export default function PatientDetails() {
 function PatientRecord({ id }) {
     const [patient, setPatient] = useState(null);
     const [visits, setVisits] = useState([]);
+    const [dispensings, setDispensings] = useState(new Map());
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(false);
 
@@ -39,7 +41,10 @@ function PatientRecord({ id }) {
                     collection(db, 'visits'),
                     where('patientId', '==', id)
                 );
-                const visitsSnapshot = await getDocs(visitsQuery);
+                const [visitsSnapshot, dispensingSnapshot] = await Promise.all([
+                    getDocs(visitsQuery),
+                    getDocs(query(collection(db, 'dispensings'), where('patientId', '==', id))),
+                ]);
                 const visitsData = visitsSnapshot.docs
                     .map(doc => ({
                         id: doc.id,
@@ -48,6 +53,7 @@ function PatientRecord({ id }) {
                     .sort(compareVisits);
 
                 setVisits(visitsData);
+                setDispensings(new Map(dispensingSnapshot.docs.map(item => [item.id, { id: item.id, ...item.data() }])));
             } catch {
                 setError(true);
             } finally {
@@ -180,6 +186,7 @@ function PatientRecord({ id }) {
                                     )}
 
                                     <VisitTreatment visit={visit} />
+                                    <DispensingStatus visit={visit} dispensing={dispensings.get(visit.id)} />
                                     {visit.patientInstructions && <div className="whitespace-pre-wrap"><span className="font-bold">Patient instructions: </span>{visit.patientInstructions}</div>}
 
                                     {visit.nextVisitDate && (

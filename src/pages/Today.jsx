@@ -28,7 +28,7 @@ export default function Today() {
     const finished = schedule.appointments.filter(item => ['cancelled', 'no_show', 'completed'].includes(item.status));
     async function transition(appointment, status) {
         if (busyRef.current) return;
-        if (appointment.status === 'in_progress' && status === 'arrived' && !window.confirm('Return this appointment to waiting? Unsaved notes stay in the original consultation tab and can be restored when you resume.')) return;
+        if (appointment.status === 'in_progress' && status === 'arrived' && !window.confirm('Return this appointment to waiting? Save unfinished first if work must survive closing the tab or changing devices.')) return;
         if (['cancelled', 'no_show'].includes(status) && !window.confirm(status === 'cancelled' ? 'Cancel this appointment and release its reserved time?' : 'Mark this patient as not attending and release the reserved time?')) return;
         busyRef.current = true; setBusy(true); setError('');
         try {
@@ -48,7 +48,7 @@ export default function Today() {
                 <span className={'appointment-status status-' + appointment.status}>{STATUS_LABELS[appointment.status]}</span>
                 {appointment.kind === 'walk_in' && <span className="text-sm ml-2">Walk-in</span>}
                 {session && !session.enabled && ['booked', 'arrived'].includes(appointment.status) && <p className="text-sm text-amber-800">Session closed to new bookings. This appointment is still reserved.</p>}
-                {appointment.status === 'in_progress' && <p className="text-sm text-slate-600">Resume in the original tab to recover unsaved notes. Saving the visit completes this appointment.</p>}
+                {appointment.status === 'in_progress' && <p className="text-sm text-slate-600">Resume saved unfinished work on any signed-in clinic browser. Completing the clinical visit closes this appointment; saving unfinished does not.</p>}
             </div>
             <div className="agenda-actions">
                 {appointment.status === 'booked' && appointment.date <= clinicDate() && <button className="btn btn-secondary" disabled={busy || !connected} onClick={() => transition(appointment, 'arrived')}>Mark arrived</button>}

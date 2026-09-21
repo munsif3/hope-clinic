@@ -11,6 +11,21 @@ const db = initializeFirestore(app, {});
 connectFirestoreEmulator(db, '127.0.0.1', 8080);
 const email = 'doctor@example.test';
 const password = 'Synthetic-test-password-123';
+function firestoreValue(value) {
+    if (value === null) return { nullValue: null };
+    if (Array.isArray(value)) return { arrayValue: { values: value.map(firestoreValue) } };
+    if (typeof value === 'object') return { mapValue: { fields: Object.fromEntries(Object.entries(value).map(([key, item]) => [key, firestoreValue(item)])) } };
+    if (typeof value === 'boolean') return { booleanValue: value };
+    if (typeof value === 'number') return Number.isInteger(value) ? { integerValue: String(value) } : { doubleValue: value };
+    return { stringValue: String(value) };
+}
+async function seed(path, data) {
+    const response = await fetch(`http://127.0.0.1:8080/v1/projects/demo-hope-clinic/databases/(default)/documents/${path}`, {
+        method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields: Object.fromEntries(Object.entries(data).map(([key, value]) => [key, firestoreValue(value)])) }),
+    });
+    if (!response.ok) throw new Error('Local fixture setup failed');
+}
 let credential;
 try { credential = await createUserWithEmailAndPassword(auth, email, password); }
 catch (error) {
@@ -28,12 +43,12 @@ await setDoc(doc(db, 'patients', 'demo-patient'), {
     allergies: [{ name: 'Synthetic allergy', notes: 'Fixture only', date: '2026-09-12' }],
 });
 await setDoc(doc(db, 'inventory', 'demo-medicine'), { name: 'Synthetic Medicine', stock: 100, unit: 'pcs', cost: 2, sellingPrice: 5 });
-await setDoc(doc(db, 'visits', 'demo-legacy'), {
+await seed('visits/demo-legacy', {
     patientId: 'demo-patient', date: '2026-09-01', time: '17:00', diagnosis: 'Synthetic assessment',
     prescription: 'Original prescription text (synthetic fixture)', notes: 'Private legacy note (synthetic fixture)',
     consultationFee: 0, medicineFee: 0, cost: 0,
 });
-await setDoc(doc(db, 'visits', 'demo-structured'), {
+await seed('visits/demo-structured', {
     patientId: 'demo-patient', date: '2026-09-10', time: '17:00', diagnosis: 'Synthetic follow-up assessment',
     prescriptions: [{ name: 'Synthetic Medicine', dosage: 'Fixture dose', frequency: 'Fixture frequency', duration: 'Fixture duration', notes: 'Fixture directions', quantity: 3, inventoryId: 'demo-medicine' }],
     investigations: ['Synthetic investigation'], notes: 'Private synthetic history note', patientInstructions: 'Synthetic previous advice',

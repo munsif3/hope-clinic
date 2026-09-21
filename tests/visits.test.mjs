@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { changePrescription, stockChanges, newVisit, validateVisit, visitRevision, followupOverdue } from '../src/utils/visits.js';
 import { draftKey, readDraft, writeDraft, clearVisitDrafts } from '../src/utils/visitDrafts.js';
+import { dispensingStatus, normalizedDispensingItems } from '../src/utils/dispensing.js';
 
 test('renaming a selected medicine clears its stock reference without losing instructions', () => {
     const item = { name: 'Synthetic A', inventoryId: 'stock-a', quantity: 5, notes: 'Fixture directions' };
@@ -25,7 +26,9 @@ test('visit validation catches invalid dates, fees, medicine quantities and empt
     for (const invalid of [
         { date: '2026-02-30' }, { time: '25:00' }, { diagnosis: ' ' }, { consultationFee: -1 },
         { medicineFee: 'abc' }, { nextVisitDate: '2026-09-11' }, { nextVisitTime: '17:30' },
-        { prescriptions: [{ name: 'Fixture', quantity: -1 }] }, { investigations: [''] },
+        { prescriptions: [{ name: 'Fixture', quantity: -1 }] },
+        { prescriptions: [{ name: 'Fixture', quantity: 1, dosage: '', frequency: 'daily', duration: '3 days' }] },
+        { investigations: [''] },
     ]) assert.notEqual(validateVisit({ ...form, ...invalid }), '');
 });
 
@@ -75,4 +78,18 @@ test('corrupt and future-dated drafts never replace a form, and quota errors are
     writeDraft(storage, 'draft', { visitId: 'id', form: newVisit('fixture') }, 1000);
     assert.equal(readDraft(storage, 'draft', 999), null);
     assert.throws(() => writeDraft({ setItem() { throw new Error('quota'); } }, 'draft', {}));
+});
+
+test('dispensing status distinguishes legacy, pending, recorded, reversed and stale treatment', () => {
+    const legacy = { prescriptions: [{ name: 'Fixture' }] };
+    const current = { dispensingWorkflowVersion: 1, clinicalRevision: 2, prescriptions: [{ name: 'Fixture' }] };
+    assert.equal(dispensingStatus(legacy, null).code, 'legacy');
+    assert.equal(dispensingStatus(legacy, { status: 'dispensed', clinicalRevision: 0 }).code, 'dispensed');
+    assert.equal(dispensingStatus(current, null).code, 'pending');
+    assert.equal(dispensingStatus(current, { status: 'dispensed', clinicalRevision: 2 }).code, 'dispensed');
+    assert.equal(dispensingStatus(current, { status: 'reversed', clinicalRevision: 2 }).code, 'reversed');
+    assert.equal(dispensingStatus(current, { status: 'dispensed', clinicalRevision: 1 }).code, 'review-required');
+    assert.deepEqual(normalizedDispensingItems([{ medicineName: 'A', inventoryId: 'a', quantity: '2' }, { medicineName: 'B', quantity: 0 }]), [
+        { prescriptionIndex: 0, medicineName: 'A', inventoryId: 'a', quantity: 2 },
+    ]);
 });

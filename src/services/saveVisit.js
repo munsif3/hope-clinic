@@ -1,16 +1,21 @@
 import { collection, doc, getDocsFromServer, query, runTransaction, serverTimestamp, where } from 'firebase/firestore';
-import { newVisit, stockChanges, validateVisit, visitRevision } from '../utils/visits.js';
+import { newVisit, validateVisit, visitRevision } from '../utils/visits.js';
 
 export class VisitSaveError extends Error {}
 
-// All related writes commit together. Transactions reject offline rather than
-// suggesting that stock or a follow-up has been confirmed from a local draft.
-export async function saveVisit(db, { visitId, isNew, expectedRevision, form, triggeringFollowupId, appointmentId, user }) {
+// Clinical record, appointment, follow-up, and saved-draft writes commit
+// together. Inventory is intentionally handled by the dispensing service.
+export async function saveVisit(db, {
+    visitId, isNew, expectedRevision, form, triggeringFollowupId, appointmentId, user,
+    draftId = '', expectedDraftRevision = null,
+}) {
     const validation = validateVisit(form);
     if (validation) throw new VisitSaveError(validation);
-    if (!user?.uid) throw new VisitSaveError('Sign in again before saving.');
+    if (!user?.uid || user.role !== 'doctor') throw new VisitSaveError('A doctor account is required to review and complete a clinical visit. Save unfinished work if the doctor is not signed in.');
+    if (!user.name?.trim()) throw new VisitSaveError('Add the treating doctor name to this account before completing a clinical visit.');
 
     const visitRef = doc(db, 'visits', visitId);
+    const draftRef = draftId ? doc(db, 'visitDrafts', draftId) : null;
     // Legacy follow-ups have random IDs. Discover them, then re-read each inside
     // the transaction. Every save also checks the encounter's current revision.
     const linked = await getDocsFromServer(query(collection(db, 'followups'), where('visitId', '==', visitId)));
@@ -27,6 +32,17 @@ export async function saveVisit(db, { visitId, isNew, expectedRevision, form, tr
             throw new VisitSaveError('This visit changed after you opened it. Your draft is kept. Open the latest record before applying your changes.');
         }
         if (previous && previous.patientId !== form.patientId) throw new VisitSaveError('An existing visit cannot be moved to another patient.');
+        const draftSnapshot = draftRef ? await transaction.get(draftRef) : null;
+        const draft = draftSnapshot?.exists() ? draftSnapshot.data() : null;
+        if (draft) {
+            if (draft.revision !== expectedDraftRevision) throw new VisitSaveError('This unfinished consultation changed in another tab or device. Your entries are kept; resume the latest saved draft before completing it.');
+            if (draft.visitId !== visitId || draft.patientId !== form.patientId || draft.mode !== (isNew ? 'new' : 'edit') ||
+                (draft.appointmentId || '') !== (appointmentId || '')) {
+                throw new VisitSaveError('The saved draft does not match this patient or appointment. Nothing was completed.');
+            }
+        } else if (expectedDraftRevision !== null) {
+            throw new VisitSaveError('This unfinished consultation was removed elsewhere. Your entries are kept; reload before completing it.');
+        }
         const linkedAppointmentId = previous?.appointmentId || appointmentId;
         const appointmentRef = linkedAppointmentId ? doc(db, 'appointments', linkedAppointmentId) : null;
         let appointment;
@@ -40,16 +56,6 @@ export async function saveVisit(db, { visitId, isNew, expectedRevision, form, tr
         const patient = await transaction.get(doc(db, 'patients', form.patientId));
         if (!patient.exists()) throw new VisitSaveError('The selected patient no longer exists. Your draft is kept.');
 
-        const deltas = stockChanges(previous?.prescriptions || [], form.prescriptions);
-        const stockUpdates = [];
-        for (const [inventoryId, delta] of deltas) {
-            const ref = doc(db, 'inventory', inventoryId);
-            const snapshot = await transaction.get(ref);
-            if (!snapshot.exists()) throw new VisitSaveError('A linked medicine is no longer available. Review the prescription; your draft is kept.');
-            const stock = Number(snapshot.data().stock) + delta;
-            if (!Number.isFinite(stock) || stock < 0) throw new VisitSaveError('There is not enough stock for this prescription. Review quantities; your draft is kept.');
-            stockUpdates.push({ ref, stock });
-        }
         const followups = [];
         for (const ref of followupRefs) {
             const snapshot = await transaction.get(ref);
@@ -73,21 +79,20 @@ export async function saveVisit(db, { visitId, isNew, expectedRevision, form, tr
         data.consultationFee = Number(form.consultationFee);
         data.medicineFee = Number(form.medicineFee);
         data.cost = data.consultationFee + data.medicineFee;
+        data.clinicalRevision = Number.isInteger(previous?.clinicalRevision) ? previous.clinicalRevision + 1 : 1;
+        data.dispensingWorkflowVersion = 1;
+        if (previous && !previous.dispensingWorkflowVersion && !Object.hasOwn(previous, 'dispensingLegacyBaseline')) data.dispensingLegacyBaseline = true;
         data.updatedAt = serverTimestamp();
         data.updatedBy = user.uid;
         if (linkedAppointmentId) data.appointmentId = linkedAppointmentId;
         if (isNew) {
             data.createdAt = serverTimestamp();
             data.createdBy = user.uid;
-            // An assistant's name must never be printed as the treating doctor.
-            if (user.role === 'doctor') {
-                data.clinicianId = user.uid;
-                data.clinicianName = user.name || '';
-            }
+            data.clinicianId = user.uid;
+            data.clinicianName = user.name;
         }
         transaction.set(visitRef, data, { merge: true });
         if (appointmentRef && isNew) transaction.update(appointmentRef, { status: 'completed', revision: appointment.revision + 1, updatedAt: serverTimestamp() });
-        for (const { ref, stock } of stockUpdates) transaction.update(ref, { stock, updatedAt: serverTimestamp() });
 
         const scheduleChanged = isNew || previous.nextVisitDate !== form.nextVisitDate || (previous.nextVisitTime || '') !== form.nextVisitTime;
         if (scheduleChanged) {
@@ -107,6 +112,7 @@ export async function saveVisit(db, { visitId, isNew, expectedRevision, form, tr
             }
         }
         if (trigger) transaction.update(triggerRef, { status: 'completed', updatedAt: serverTimestamp() });
+        if (draftRef && draft) transaction.delete(draftRef);
         return visitId;
     });
 }

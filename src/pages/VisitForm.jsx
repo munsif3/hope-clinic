@@ -20,6 +20,7 @@ import PreviousVisitContext from '../components/PreviousVisitContext';
 import ConsultationReview from '../components/ConsultationReview';
 import { draftKey, readDraft, writeDraft } from '../utils/visitDrafts';
 import { saveVisit, VisitSaveError } from '../services/saveVisit';
+import { discardVisitDraft, editDraftId, loadVisitDraft, saveVisitDraft, VisitDraftError } from '../services/visitDrafts';
 
 export default function VisitForm() {
     const { id } = useParams();
@@ -28,11 +29,13 @@ export default function VisitForm() {
     const patientId = params.get('patientId') || '';
     const followupId = params.get('followupId') || '';
     const appointmentId = params.get('appointmentId') || '';
-    const scope = id ? 'edit:' + id : appointmentId ? 'appointment:' + appointmentId : 'new:' + patientId + ':' + followupId;
-    return <VisitEditor key={currentUser.uid + scope} id={id} initialPatientId={patientId} followupId={followupId} appointmentId={appointmentId} storageKey={draftKey(currentUser.uid, scope)} />;
+    const requestedDraftId = params.get('draftId') || '';
+    const scope = id ? 'edit:' + id : appointmentId ? 'appointment:' + appointmentId : requestedDraftId ? 'draft:' + requestedDraftId : 'new:' + patientId + ':' + followupId;
+    return <VisitEditor key={currentUser.uid + scope} id={id} initialPatientId={patientId} followupId={followupId} appointmentId={appointmentId}
+        requestedDraftId={requestedDraftId} storageKey={draftKey(currentUser.uid, scope)} />;
 }
 
-function VisitEditor({ id, initialPatientId, followupId, appointmentId, storageKey }) {
+function VisitEditor({ id, initialPatientId, followupId, appointmentId, requestedDraftId, storageKey }) {
     const navigate = useNavigate();
     const { showToast } = useToast();
     const { currentUser, userRole, userName } = useAuth();
@@ -49,6 +52,8 @@ function VisitEditor({ id, initialPatientId, followupId, appointmentId, storageK
     const errorRef = useRef(null);
     const [dirty, setDirty] = useState(false);
     const [recovery, setRecovery] = useState(null);
+    const [clinicRecovery, setClinicRecovery] = useState(null);
+    const [clinicDraftRevision, setClinicDraftRevision] = useState(null);
     const [draftStatus, setDraftStatus] = useState('');
     const [isAddMedicineModalOpen, setIsAddMedicineModalOpen] = useState(false);
     const [newMedicineName, setNewMedicineName] = useState('');
@@ -56,12 +61,14 @@ function VisitEditor({ id, initialPatientId, followupId, appointmentId, storageK
     const [isListening, setIsListening] = useState(false);
     const recognitionRef = useRef(null);
     const revisionRef = useRef(null);
-    const [initialVisitId] = useState(() => id || doc(collection(db, 'visits')).id);
+    const [initialVisitId] = useState(() => id || requestedDraftId || doc(collection(db, 'visits')).id);
     const visitIdRef = useRef(initialVisitId);
+    const draftIdRef = useRef(requestedDraftId || (id ? editDraftId(id) : initialVisitId));
     const savingRef = useRef(false);
     const history = usePatientVisits(formData.patientId);
     const earlier = previousVisits(history.visits, formData.patientId, id, formData.date, formData.time);
     const selectedPatient = patients.find(patient => patient.id === formData.patientId);
+    const canComplete = userRole === 'doctor' && Boolean(userName?.trim());
 
     useEffect(() => { if (saveError && !reviewOpen) errorRef.current?.focus(); }, [saveError, reviewOpen]);
 
@@ -75,7 +82,6 @@ function VisitEditor({ id, initialPatientId, followupId, appointmentId, storageK
                     id ? getDoc(doc(db, 'visits', id)) : Promise.resolve(null),
                     appointmentId && !id ? getDoc(doc(db, 'appointments', appointmentId)) : Promise.resolve(null),
                 ]);
-                if (!active) return;
                 if (id && !visitSnapshot.exists()) throw new Error('missing-visit');
                 const appointment = appointmentSnapshot?.data();
                 if (appointmentId && !id) {
@@ -84,6 +90,13 @@ function VisitEditor({ id, initialPatientId, followupId, appointmentId, storageK
                         return;
                     }
                     visitIdRef.current = appointment.visitId;
+                    draftIdRef.current = requestedDraftId || appointment.visitId;
+                }
+                const clinicDraft = await loadVisitDraft(db, draftIdRef.current);
+                if (!active) return;
+                if (clinicDraft && (clinicDraft.visitId !== visitIdRef.current || clinicDraft.mode !== (id ? 'edit' : 'new') ||
+                    (initialPatientId && clinicDraft.patientId !== initialPatientId) || (clinicDraft.appointmentId || '') !== appointmentId)) {
+                    throw new Error('draft-identity-mismatch');
                 }
                 setPatients(patientSnapshot.docs.map(item => ({ ...item.data(), id: item.id })));
                 setInventory(inventorySnapshot.docs.map(item => ({ ...item.data(), id: item.id })));
@@ -92,6 +105,7 @@ function VisitEditor({ id, initialPatientId, followupId, appointmentId, storageK
                     setFormData({ ...newVisit(), ...data });
                     revisionRef.current = visitRevision(data);
                 }
+                if (clinicDraft) setClinicRecovery(clinicDraft);
                 try {
                     const candidate = readDraft(window.sessionStorage, storageKey);
                     if (candidate && (!id || candidate.visitId === id) && (!appointment || candidate.visitId === appointment.visitId) &&
@@ -107,25 +121,25 @@ function VisitEditor({ id, initialPatientId, followupId, appointmentId, storageK
         }
         load();
         return () => { active = false; };
-    }, [id, initialPatientId, appointmentId, retry, storageKey]);
+    }, [id, initialPatientId, appointmentId, requestedDraftId, retry, storageKey]);
 
     useEffect(() => {
-        if (!dirty || initialLoading || recovery || loadError) return;
+        if (!dirty || initialLoading || recovery || clinicRecovery || loadError) return;
         try {
             writeDraft(window.sessionStorage, storageKey, {
-                visitId: visitIdRef.current, revision: revisionRef.current, form: formData,
+                visitId: visitIdRef.current, visitRevision: revisionRef.current,
+                draftId: draftIdRef.current, draftRevision: clinicDraftRevision, form: formData,
             });
             setDraftStatus('saved');
         } catch { setDraftStatus('unavailable'); }
-    }, [formData, dirty, initialLoading, recovery, loadError, storageKey]);
+    }, [formData, dirty, initialLoading, recovery, clinicRecovery, loadError, storageKey, clinicDraftRevision]);
 
     useEffect(() => {
         if (!dirty) return;
         const warn = event => { event.preventDefault(); event.returnValue = ''; };
         const guardLinks = event => {
             if (!event.target.closest('a[href]')) return;
-            if (savingRef.current || (draftStatus !== 'saved' &&
-                !window.confirm('Draft recovery is unavailable. Leave and lose these changes?'))) {
+            if (savingRef.current || !window.confirm('These changes are only in this tab. Leave without using Save unfinished?')) {
                 event.preventDefault();
                 event.stopPropagation();
             }
@@ -136,7 +150,7 @@ function VisitEditor({ id, initialPatientId, followupId, appointmentId, storageK
             window.removeEventListener('beforeunload', warn);
             document.removeEventListener('click', guardLinks, true);
         };
-    }, [dirty, draftStatus]);
+    }, [dirty]);
 
     useEffect(() => {
         const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -190,13 +204,58 @@ function VisitEditor({ id, initialPatientId, followupId, appointmentId, storageK
     }
     function restoreDraft() {
         visitIdRef.current = recovery.visitId;
-        revisionRef.current = recovery.revision;
+        draftIdRef.current = recovery.draftId || draftIdRef.current;
+        revisionRef.current = recovery.visitRevision ?? recovery.revision ?? revisionRef.current;
+        setClinicDraftRevision(recovery.draftRevision ?? clinicRecovery?.revision ?? null);
         setFormData({ ...newVisit(initialPatientId), ...recovery.form });
-        setDirty(true); setRecovery(null);
+        setDirty(true); setRecovery(null); setClinicRecovery(null);
     }
     function discardDraft() {
         try { window.sessionStorage.removeItem(storageKey); } catch { /* No clinical records are affected. */ }
         setRecovery(null);
+    }
+    function resumeClinicDraft() {
+        visitIdRef.current = clinicRecovery.visitId;
+        draftIdRef.current = clinicRecovery.id;
+        revisionRef.current = clinicRecovery.baseVisitRevision ?? revisionRef.current;
+        setFormData({ ...newVisit(initialPatientId), ...clinicRecovery.form });
+        setClinicDraftRevision(clinicRecovery.revision);
+        setDirty(false); setClinicRecovery(null); setRecovery(null); setDraftStatus('');
+        try { window.sessionStorage.removeItem(storageKey); } catch { /* The protected clinic draft remains available. */ }
+    }
+    async function discardClinicDraft() {
+        if (!window.confirm('Discard this saved unfinished consultation? Completed visits and stock will not be changed.')) return;
+        setLoading(true); setSaveError('');
+        try {
+            await discardVisitDraft(db, {
+                draftId: clinicRecovery.id, expectedRevision: clinicRecovery.revision,
+                user: { uid: currentUser.uid, role: userRole, name: userName },
+            });
+            setClinicRecovery(null); setClinicDraftRevision(null);
+            showToast('Unfinished consultation discarded.', 'success');
+        } catch (error) {
+            setSaveError(error instanceof VisitDraftError ? error.message : 'The unfinished consultation could not be discarded. Reload before trying again.');
+        } finally { setLoading(false); }
+    }
+    async function saveUnfinished() {
+        if (savingRef.current) return;
+        if (!navigator.onLine) return setSaveError('You are offline. Changes remain in this tab; reconnect before using Save unfinished.');
+        savingRef.current = true; recognitionRef.current?.stop(); setLoading(true); setSaveError('');
+        try {
+            const result = await saveVisitDraft(db, {
+                draftId: draftIdRef.current, visitId: visitIdRef.current, mode: id ? 'edit' : 'new',
+                expectedRevision: clinicDraftRevision, baseVisitRevision: revisionRef.current,
+                form: formData, appointmentId, triggeringFollowupId: followupId,
+                user: { uid: currentUser.uid, role: userRole, name: userName },
+            });
+            setClinicDraftRevision(result.revision); setDirty(false); setDraftStatus('');
+            try { window.sessionStorage.removeItem(storageKey); } catch { /* The clinic draft is the durable copy. */ }
+            showToast('Unfinished consultation saved. Resume it from Visits or Today.', 'success');
+        } catch (error) {
+            setSaveError(error instanceof VisitDraftError ? error.message : error.code === 'permission-denied'
+                ? 'Your account cannot save unfinished consultations. Your entries remain in this tab.'
+                : 'The unfinished consultation could not be saved. Your entries remain in this tab; check the connection and retry.');
+        } finally { savingRef.current = false; setLoading(false); }
     }
     async function handleSubmit(event) {
         event.preventDefault();
@@ -213,11 +272,12 @@ function VisitEditor({ id, initialPatientId, followupId, appointmentId, storageK
                 visitId: visitIdRef.current, isNew: !id, expectedRevision: revisionRef.current,
                 form: formData, triggeringFollowupId: followupId,
                 appointmentId,
+                draftId: draftIdRef.current, expectedDraftRevision: clinicDraftRevision,
                 user: { uid: currentUser.uid, role: userRole, name: userName },
             });
-            setDirty(false);
+            setDirty(false); setClinicDraftRevision(null);
             try { window.sessionStorage.removeItem(storageKey); } catch { /* The clinical save succeeded. */ }
-            showToast('Visit saved to the clinic.', 'success');
+            showToast('Clinical visit completed. Record dispensing separately if the clinic supplied medicine.', 'success');
             navigate('/patients/' + formData.patientId);
         } catch (error) {
             setSaveError(error instanceof VisitSaveError ? error.message :
@@ -235,6 +295,7 @@ function VisitEditor({ id, initialPatientId, followupId, appointmentId, storageK
 
     function requestReview(event) {
         event.preventDefault();
+        if (!canComplete) { setSaveError(userRole === 'doctor' ? 'Add the treating doctor name to this account before completing a clinical visit.' : 'A doctor account is required to review and complete a clinical visit. Use Save unfinished instead.'); return; }
         const message = validateVisit(formData);
         if (message) { setSaveError(message); return; }
         setSaveError(''); setReviewOpen(true);
@@ -248,23 +309,30 @@ function VisitEditor({ id, initialPatientId, followupId, appointmentId, storageK
                     {selectedPatient && <p className="text-sm text-slate-600">{patientIdentity(selectedPatient)}</p>}
                 </div>
                 <button type="button" className="btn btn-secondary" disabled={loading} onClick={() => {
-                    if (!dirty || draftStatus === 'saved' || window.confirm('Draft recovery is unavailable. Leave and lose these changes?')) navigate(-1);
+                    if (!dirty || window.confirm('These changes are only in this tab. Leave without using Save unfinished?')) navigate(-1);
                 }}><ArrowLeft size={18} />Back</button>
             </header>
+            {clinicRecovery && <section className="workflow-panel space-y-3" role="status">
+                <p><strong>Saved unfinished consultation found.</strong> It is separate from completed visits and has not changed stock or completed an appointment.</p>
+                <p className="text-sm text-slate-600">Last saved by {clinicRecovery.updatedByName || 'an approved clinic account'}.</p>
+                <div className="flex flex-wrap gap-3"><button type="button" className="btn btn-primary" disabled={loading} onClick={resumeClinicDraft}>Resume saved draft</button>
+                    <button type="button" className="btn btn-secondary" disabled={loading} onClick={discardClinicDraft}>Discard saved draft</button></div>
+            </section>}
             {recovery && <section className="workflow-panel space-y-3" role="status">
-                <p>An unfinished consultation was found in this tab. Review it before saving to the clinic.</p>
-                <div className="flex flex-wrap gap-3"><button type="button" className="btn btn-primary" onClick={restoreDraft}>Restore draft</button>
-                    <button type="button" className="btn btn-secondary" onClick={discardDraft}>Discard draft</button></div>
+                <p>A newer or unsaved recovery copy was found only in this tab. Restoring it may still conflict with a saved draft changed elsewhere.</p>
+                <div className="flex flex-wrap gap-3"><button type="button" className="btn btn-secondary" onClick={restoreDraft}>Restore tab recovery</button>
+                    <button type="button" className="btn btn-secondary" onClick={discardDraft}>Discard tab recovery</button></div>
             </section>}
             {saveError && <p ref={errorRef} tabIndex={-1} role="alert" className="workflow-error">{saveError}</p>}
-            {appointmentId && <p className="workflow-panel text-sm">Linked to the appointment. Saving this visit completes it on Today. Unsaved notes remain recoverable only in this browser tab. <Link className="workflow-link" to="/today">Return to Today</Link></p>}
-            {!formData.patientId && !recovery && <PatientPicker patients={patients} onSelect={value => navigate('/visits/new?patientId=' + encodeURIComponent(value))} />}
+            {!canComplete && <p role="status" className="workflow-panel text-sm">You can save unfinished work with this account. Clinical completion requires a doctor account with a recorded name.</p>}
+            {appointmentId && <p className="workflow-panel text-sm">Linked to the appointment. Save unfinished keeps it in consultation; completing the clinical visit closes it on Today. <Link className="workflow-link" to="/today">Return to Today</Link></p>}
+            {!formData.patientId && !recovery && !clinicRecovery && <PatientPicker patients={patients} onSelect={value => navigate('/visits/new?patientId=' + encodeURIComponent(value))} />}
             {formData.patientId && !selectedPatient && <p role="alert" className="workflow-error">The selected patient is no longer available. Open Patients to verify the record before continuing.</p>}
             {selectedPatient && <>
                 <PatientSafetySummary patient={selectedPatient} />
                 <div className="consultation-grid">
                     <form onSubmit={requestReview} noValidate className="min-w-0">
-                        <fieldset disabled={loading || Boolean(recovery)} className="workflow-panel consultation-entry min-w-0">
+                        <fieldset disabled={loading || Boolean(recovery) || Boolean(clinicRecovery)} className="workflow-panel consultation-entry min-w-0">
                             <legend className="sr-only">Consultation details</legend>
                             <section className="consultation-section">
                                 <h2>Today's consultation</h2>
@@ -278,7 +346,7 @@ function VisitEditor({ id, initialPatientId, followupId, appointmentId, storageK
                                     <textarea id="complaint" name="complaint" rows="2" className="input" value={formData.complaint} onChange={handleChange} placeholder="What brought the patient in today?" /></label>
                                 <label className="workflow-field" htmlFor="diagnosis">Diagnosis
                                     <input id="diagnosis" name="diagnosis" className="input" value={formData.diagnosis} onChange={handleChange} required />
-                                    <span className="text-sm text-slate-600 font-normal">Required when saving a visit record. An unfinished recovery draft can remain incomplete.</span></label>
+                                    <span className="text-sm text-slate-600 font-normal">Required to complete the clinical visit. Save unfinished can remain incomplete.</span></label>
                                 <details open={Boolean(formData.notes) || undefined}><summary>Private clinical notes {formData.notes ? '· entered' : '(optional)'}</summary>
                                     <div className="space-y-3 mt-3"><label className="workflow-field" htmlFor="notes">Clinical notes / improvements — not printed
                                         <textarea id="notes" name="notes" rows="4" className="input" value={formData.notes} onChange={handleChange} /></label>
@@ -315,15 +383,16 @@ function VisitEditor({ id, initialPatientId, followupId, appointmentId, storageK
                             </section>
                         </fieldset>
                         <footer className="consultation-actions">
-                            <div className="space-y-1"><p role="status" className="text-sm">{dirty ? draftStatus === 'saved' ? 'Recovery draft kept in this tab · not saved to clinic' : 'Draft recovery unavailable — keep this page open' : 'Not yet saved to clinic'}</p>
-                                <details><summary className="text-xs">About recovery</summary><p className="text-xs mt-1">Keep this tab open. Recovery lasts up to 24 hours and is cleared on sign-out. It is not shared with other devices.</p></details></div>
-                            <button type="submit" className="btn btn-primary" disabled={loading || Boolean(recovery)}><Save size={18} />Review & save</button>
+                            <div className="space-y-1"><p role="status" className="text-sm">{dirty ? draftStatus === 'saved' ? 'Changes are recoverable only in this tab · use Save unfinished for clinic storage' : 'Recovery unavailable · keep this page open and use Save unfinished' : clinicDraftRevision !== null ? 'Unfinished consultation saved to clinic · not a completed visit' : 'Not yet saved to clinic'}</p>
+                                <details><summary className="text-xs">About saving</summary><p className="text-xs mt-1">Save unfinished is protected, resumable clinic storage. It does not complete appointments or change stock. Review & finish creates the clinical visit; dispensing remains separate.</p></details></div>
+                            <div className="flex flex-wrap gap-3"><button type="button" className="btn btn-secondary" disabled={loading || Boolean(recovery) || Boolean(clinicRecovery) || !selectedPatient} onClick={saveUnfinished}><Save size={18} />Save unfinished</button>
+                                <button type="submit" className="btn btn-primary" disabled={loading || Boolean(recovery) || Boolean(clinicRecovery) || !canComplete}><Save size={18} />Review & finish</button></div>
                         </footer>
                     </form>
                     <PreviousVisitContext key={selectedPatient.id + ':' + (earlier[0]?.id || '')} patient={selectedPatient}
-                        history={{ ...history, visits: earlier }} disabled={loading || Boolean(recovery)} onReuse={rows => {
+                        history={{ ...history, visits: earlier }} disabled={loading || Boolean(recovery) || Boolean(clinicRecovery)} onReuse={rows => {
                             changeForm({ prescriptions: [...formData.prescriptions, ...rows] });
-                            showToast('Selected treatment added for review. Dispensed quantities and stock links were cleared.', 'success');
+                            showToast('Selected treatment added for review. Previous quantities and stock links were cleared.', 'success');
                         }} />
                 </div>
             </>}
