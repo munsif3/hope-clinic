@@ -64,9 +64,10 @@ service cloud.firestore {
     }
 
     function validDraftAppointment(d) {
-      let appointmentId = d.appointmentId;
-      let appointment = appointmentId == '' ? null : get(/databases/$(database)/documents/appointments/$(appointmentId)).data;
-      return appointmentId == '' || (appointment.visitId == d.visitId && appointment.patientId == d.patientId && appointment.status == 'in_progress');
+      return d.appointmentId == '' || (
+        get(/databases/$(database)/documents/appointments/$(d.appointmentId)).data.visitId == d.visitId
+        && get(/databases/$(database)/documents/appointments/$(d.appointmentId)).data.patientId == d.patientId
+        && get(/databases/$(database)/documents/appointments/$(d.appointmentId)).data.status == 'in_progress');
     }
     function draftShape(d) {
       return d.keys().hasOnly(['visitId', 'mode', 'patientId', 'appointmentId', 'triggeringFollowupId', 'baseVisitRevision', 'form', 'revision',
