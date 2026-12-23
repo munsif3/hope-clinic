@@ -13,25 +13,16 @@ Guidance for AI coding agents working in this repository. This is a Vite/React F
 - Firebase config: `src/config/firebase.js`.
 - Core domains: patients, visits, prescriptions, investigations, inventory, follow-ups, printable visit records.
 
-## Cleanup Goal
+## Guardrails
 
-Use Flable 5 to reduce cognitive complexity while preserving clinical workflows and privacy. Prioritize clearer feature modules, reusable form/list components, and safer data handling.
+Preserve clinical workflows and privacy in every change.
 
-Good cleanup work:
-
-- Extract repeated form sections for prescriptions, investigations, dynamic lists, and inventory quick-add.
-- Move formatting/date helpers into `src/utils`.
-- Keep protected-route/auth behavior clear.
-- Consolidate Firestore query/write patterns if duplicated in pages.
+- Never log patient data.
+- Do not weaken auth or route protection.
+- Do not change Firestore collection shapes without a migration.
+- Do not turn clinical forms into generic forms that hide medical meaning.
 - Keep print output stable.
-
-Avoid:
-
-- Logging patient data.
-- Weakening auth or route protection.
-- Changing Firestore collection shapes without a migration.
-- Turning clinical forms into generic forms that hide medical meaning.
-- Large design rewrites during cleanup.
+- Make large design changes only when asked.
 
 ## Commands
 
