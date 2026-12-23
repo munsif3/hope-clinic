@@ -8,12 +8,12 @@ export default function ToastContainer() {
     if (toasts.length === 0) return null;
 
     return (
-        <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2">
+        <div className="toast-stack">
             {toasts.map(toast => (
                 <div
                     key={toast.id}
                     className={`
-                        min-w-[300px] p-4 rounded-xl shadow-lg border flex items-start gap-3 animate-in fade-in slide-in-from-bottom-2 duration-300
+                        toast-message
                         ${toast.type === 'success' ? 'bg-emerald-50 border-emerald-100 text-emerald-800' : ''}
                         ${toast.type === 'error' ? 'bg-red-50 border-red-100 text-red-800' : ''}
                         ${toast.type === 'info' ? 'bg-blue-50 border-blue-100 text-blue-800' : ''}
@@ -26,8 +26,10 @@ export default function ToastContainer() {
                     </div>
                     <p className="flex-1 text-sm font-medium">{toast.message}</p>
                     <button
+                        type="button"
+                        aria-label="Dismiss notification"
                         onClick={() => removeToast(toast.id)}
-                        className="opacity-50 hover:opacity-100 transition-opacity"
+                        className="icon-button min-w-8 min-h-8 opacity-60 hover:opacity-100"
                     >
                         <X size={16} />
                     </button>

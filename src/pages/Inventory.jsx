@@ -9,6 +9,7 @@ import Loader from '../components/Loader';
 export default function Inventory() {
     const [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
 
     useEffect(() => {
@@ -16,6 +17,7 @@ export default function Inventory() {
     }, []);
 
     const fetchInventory = async () => {
+        setLoading(true);
         try {
             const q = query(collection(db, 'inventory'), orderBy('name'));
             const querySnapshot = await getDocs(q);
@@ -24,8 +26,9 @@ export default function Inventory() {
                 ...doc.data()
             }));
             setItems(itemsData);
-        } catch (error) {
-            console.error("Error fetching inventory:", error);
+            setError(false);
+        } catch {
+            setError(true);
         } finally {
             setLoading(false);
         }
@@ -60,12 +63,12 @@ export default function Inventory() {
     );
 
     return (
-        <div className="space-y-6">
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                <h1 className="text-3xl font-bold text-slate-800">Inventory</h1>
-                <Link to="/inventory/new" className="btn btn-primary flex items-center gap-2 text-lg">
-                    <Plus size={24} />
-                    Add Item
+        <div className="page-shell">
+            <div className="workflow-header">
+                <div><p className="workflow-eyebrow">Clinic stock</p><h1>Medicines</h1><p className="text-slate-600">Maintain the stock record used when dispensing is reviewed and recorded.</p></div>
+                <Link to="/inventory/new" className="btn btn-primary">
+                    <Plus size={20} />
+                    Add medicine
                 </Link>
             </div>
 
@@ -76,6 +79,7 @@ export default function Inventory() {
                 </div>
                 <input
                     type="text"
+                    aria-label="Search medicines"
                     placeholder="Search inventory..."
                     className="input pl-10"
                     value={searchTerm}
@@ -83,17 +87,15 @@ export default function Inventory() {
                 />
             </div>
 
-            {loading ? (
+            {error ? <div role="alert" className="workflow-error space-y-3"><p>Medicine stock could not be loaded. Do not assume the clinic has no stock records.</p><button type="button" onClick={fetchInventory} className="btn btn-secondary">Try again</button></div> : loading ? (
                 <Loader text="Loading inventory..." />
             ) : (
                 <div className="grid gap-4">
                     {filteredItems.length === 0 ? (
-                        <div className="text-center py-12 border-2 border-dashed border-slate-200 rounded-xl text-slate-500 text-lg">
-                            {searchTerm ? 'No items match your search.' : 'No items in inventory.'}
-                        </div>
+                        <div className="empty-state"><Package size={22} /><div><strong>{searchTerm ? 'No matching medicines' : 'No medicines recorded'}</strong><p>{searchTerm ? 'Try a different medicine name.' : 'Add a medicine when you are ready to track clinic stock.'}</p></div></div>
                     ) : (
                         filteredItems.map(item => (
-                            <div key={item.id} className={`card p-5 flex flex-col md:flex-row justify-between items-center gap-4 hover:shadow-lg transition-all duration-300 ${isLowStock(item) ? 'border-amber-300 bg-amber-50/50' : 'bg-white'}`}>
+                            <div key={item.id} className={`card flex flex-col md:flex-row justify-between items-start md:items-center gap-4 ${isLowStock(item) ? 'border-amber-300 bg-amber-50/40' : ''}`}>
                                 <div className="flex-1 w-full">
                                     <div className="flex items-center gap-3 mb-2">
                                         <h3 className="text-xl font-bold text-slate-800">{item.name}</h3>
@@ -130,10 +132,10 @@ export default function Inventory() {
                                 </div>
 
                                 <div className="flex items-center gap-2 w-full md:w-auto justify-end border-t md:border-t-0 border-slate-100 pt-3 md:pt-0 mt-2 md:mt-0">
-                                    <Link to={`/inventory/${item.id}/edit`} className="p-2 text-slate-400 hover:text-primary hover:bg-indigo-50 rounded-lg transition-colors">
+                                    <Link aria-label={`Edit ${item.name}`} to={`/inventory/${item.id}/edit`} className="icon-button text-slate-500 hover:text-primary">
                                         <Edit size={20} />
                                     </Link>
-                                    <button onClick={() => handleDelete(item.id)} className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors">
+                                    <button type="button" aria-label={`Delete ${item.name}`} onClick={() => handleDelete(item.id)} className="icon-button text-slate-500 hover:text-red-600 hover:bg-red-50">
                                         <Trash2 size={20} />
                                     </button>
                                 </div>

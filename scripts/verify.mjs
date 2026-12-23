@@ -7,7 +7,7 @@ import { releaseState } from './release-state.mjs';
 
 await mkdir('.local-test', { recursive: true });
 await node('node_modules/eslint/bin/eslint.js', ['.']);
-await node('--test', ['tests/clinicalViews.test.mjs', 'tests/consultationWorkflow.test.mjs', 'tests/scheduling.test.mjs', 'tests/visits.test.mjs']);
+await node('--test', ['tests/clinicalViews.test.mjs', 'tests/consultationWorkflow.test.mjs', 'tests/dashboard.test.mjs', 'tests/scheduling.test.mjs', 'tests/visits.test.mjs']);
 async function ready(port) {
     try { return (await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(1500) })).status < 500; }
     catch { return false; }

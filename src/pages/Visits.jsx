@@ -4,16 +4,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Calendar, User, FileText, Plus } from 'lucide-react';
 import { db } from '../config/firebase';
 import { formatDate, formatCurrency } from '../utils/formatters';
+import { draftResumePath } from '../utils/dashboard';
 import Loader from '../components/Loader';
-
-function resumePath(draft) {
-    const draftId = encodeURIComponent(draft.id);
-    if (draft.mode === 'edit') return `/visits/${encodeURIComponent(draft.visitId)}/edit?draftId=${draftId}`;
-    const params = new URLSearchParams({ patientId: draft.patientId, draftId: draft.id });
-    if (draft.appointmentId) params.set('appointmentId', draft.appointmentId);
-    if (draft.triggeringFollowupId) params.set('followupId', draft.triggeringFollowupId);
-    return '/visits/new?' + params.toString();
-}
 
 export default function Visits() {
     const navigate = useNavigate();
@@ -57,9 +49,9 @@ export default function Visits() {
         return groups;
     }, {});
 
-    return <div className="space-y-6">
-        <header className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-            <div><h1 className="text-3xl font-bold text-slate-800">Visits</h1><p className="text-slate-600">Resume unfinished work or open completed clinical records.</p></div>
+    return <div className="page-shell">
+        <header className="workflow-header">
+            <div><p className="workflow-eyebrow">Clinical records</p><h1>Consultations</h1><p className="text-slate-600">Resume unfinished work or open completed clinical records.</p></div>
             <div className="flex flex-col sm:flex-row gap-4 w-full md:w-auto"><div className="relative">
                 <input type="search" placeholder="Search completed visits..." aria-label="Search completed visits by patient" value={searchTerm}
                     onChange={event => setSearchTerm(event.target.value)} className="pl-10 pr-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-primary w-full md:w-64" />
@@ -73,13 +65,13 @@ export default function Visits() {
                 {drafts.length ? drafts.map(draft => <article className="flex flex-wrap gap-3 justify-between border-t pt-3" key={draft.id}>
                     <div><p className="font-semibold">{draft.patientName}</p><p className="text-sm text-slate-600">{draft.appointmentId ? 'Linked appointment' : draft.mode === 'edit' ? 'Unfinished visit edit' : 'Unscheduled consultation'} · saved by {draft.updatedByName || 'clinic account'}</p>
                         {draft.updatedAt?.toDate && <p className="text-xs text-slate-500">Saved {draft.updatedAt.toDate().toLocaleString()}</p>}</div>
-                    <Link className="btn btn-secondary" to={resumePath(draft)}>Resume unfinished</Link></article>) : <p>No saved unfinished consultations.</p>}
+                    <Link className="btn btn-secondary" to={draftResumePath(draft)}>Resume unfinished</Link></article>) : <p>No saved unfinished consultations.</p>}
             </section>
-            <section className="space-y-6" aria-label="Completed visits"><h2 className="text-2xl font-bold text-slate-800">Completed visits</h2>
+            <section className="space-y-6" aria-label="Completed visits"><h2>Completed visits</h2>
                 {Object.keys(groupedVisits).length === 0 ? <p className="text-center py-8 text-slate-500">{searchTerm ? 'No completed visits match this search.' : 'No completed visits recorded.'}</p>
                     : Object.entries(groupedVisits).map(([date, items]) => <div key={date} className="space-y-4"><h3 className="text-xl font-semibold text-slate-600 border-b pb-2">{formatDate(date)}</h3>
-                        <div className="grid gap-4">{items.map(visit => <button type="button" key={visit.id} onClick={() => navigate(`/patients/${visit.patientId}`)}
-                            className="card p-6 flex flex-col md:flex-row text-left justify-between gap-4 hover:shadow-md transition-shadow border-l-4 border-l-transparent hover:border-l-primary">
+                        <div className="grid gap-3">{items.map(visit => <button type="button" key={visit.id} onClick={() => navigate(`/patients/${visit.patientId}`)}
+                            className="card text-left flex flex-col md:flex-row justify-between gap-4 hover:border-teal-300 transition-colors">
                             <div className="space-y-2"><div className="flex items-center gap-2 text-slate-500 font-medium"><Calendar size={20} /><span>{formatDate(visit.date)}</span>{visit.time && <span>at {visit.time}</span>}</div>
                                 <div className="flex items-center gap-2 text-xl font-bold text-slate-800"><User size={24} className="text-primary" />{visit.patientName}</div>
                                 <div className="flex items-start gap-2 text-slate-600"><FileText size={20} className="mt-1 flex-shrink-0" /><div><p className="font-medium">{visit.diagnosis}</p>{visit.complaint && <p className="text-sm text-slate-500 line-clamp-1">Complaint: {visit.complaint}</p>}</div></div></div>

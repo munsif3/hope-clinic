@@ -62,7 +62,7 @@ export default function Today() {
             </div>
         </article>;
     }
-    return <div className="space-y-5 max-w-7xl mx-auto">
+    return <div className="page-shell">
         <header className="workflow-header"><div><p className="workflow-eyebrow">Clinic day</p><h1>{date === clinicDate() ? 'Today' : 'Clinic schedule'}</h1><p className="text-slate-600">Who is expected, who is waiting, and what needs attention.</p></div>
             <Link className="btn btn-secondary" to="/patients"><Users size={18} />Find a patient</Link></header>
         <div className="workflow-panel schedule-toolbar">

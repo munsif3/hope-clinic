@@ -137,10 +137,10 @@ export default function PrescriptionListInput({
                                                 <button
                                                     key={suggestion.id}
                                                     type="button"
-                                                    className="w-full text-left px-4 py-2 hover:bg-indigo-50 flex items-center justify-between group transition-colors"
+                                                    className="w-full text-left px-4 py-2 hover:bg-teal-50 flex items-center justify-between group transition-colors"
                                                     onClick={() => handleSelectSuggestion(index, suggestion)}
                                                 >
-                                                    <span className="font-medium text-slate-700 group-hover:text-indigo-700">{suggestion.name}</span>
+                                                    <span className="font-medium text-slate-700 group-hover:text-teal-800">{suggestion.name}</span>
                                                     <span className={`text-xs px-2 py-0.5 rounded-full ${Number(suggestion.stock) <= 5 ? 'bg-red-100 text-red-600' : 'bg-green-100 text-green-700'}`}>
                                                         {suggestion.stock} {suggestion.unit}
                                                     </span>
@@ -151,7 +151,7 @@ export default function PrescriptionListInput({
                                             {onAddNewMedicine && (!suggestions.some(s => s.name.toLowerCase() === item.name.toLowerCase())) && (
                                                 <button
                                                     type="button"
-                                                    className="w-full text-left px-4 py-2 hover:bg-indigo-50 text-indigo-600 font-medium flex items-center gap-2 border-t border-slate-100"
+                                                    className="w-full text-left px-4 py-2 hover:bg-teal-50 text-primary font-medium flex items-center gap-2 border-t border-slate-100"
                                                     onClick={() => handleAddNew(index, item.name)}
                                                 >
                                                     <Plus size={16} />

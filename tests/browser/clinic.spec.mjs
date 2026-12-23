@@ -20,6 +20,14 @@ test('registration, booking, durable resume, clinical completion, dispensing, pr
     await expect(page.getByText('Local demo — synthetic records only.', { exact: false })).toBeVisible();
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Today', exact: true })).toBeVisible(); // Approved account persists until explicit sign-out.
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Good day, Demo', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Today’s flow', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Needs attention', exact: true })).toBeVisible();
+    await expect(page.getByText('This is the value saved on clinical records, not a cash or payment reconciliation.', { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await page.getByRole('link', { name: 'Open Today', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Today', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Open session', exact: true }).click();
     await expect(page.locator('summary').filter({ hasText: 'Clinic hours · 1 open sessions' })).toBeVisible();
 
@@ -96,6 +104,10 @@ test('registration, booking, durable resume, clinical completion, dispensing, pr
     await expect(page.getByRole('heading', { name: patientName, exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Book a return', exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    const primaryNavigation = page.getByRole('navigation', { name: 'Primary navigation' });
+    await expect(primaryNavigation.getByRole('link', { name: 'Today', exact: true })).toBeVisible();
+    await expect(primaryNavigation.getByRole('link', { name: 'Patients', exact: true })).toBeVisible();
+    await expect(primaryNavigation.getByRole('link', { name: 'Follow-ups', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
     await page.getByRole('button', { name: 'Sign Out', exact: true }).click();
     await expect(page).toHaveURL(/\/login$/);

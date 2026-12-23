@@ -1,434 +1,171 @@
-import React, { useState, useEffect } from 'react';
+import { createElement, useEffect, useMemo, useState } from 'react';
+import { collection, getDocs, limit, orderBy, query } from 'firebase/firestore';
+import { Link } from 'react-router-dom';
+import {
+    ArrowRight,
+    CalendarDays,
+    ClipboardCheck,
+    Clock3,
+    FilePenLine,
+    PackageSearch,
+    Pill,
+    Search,
+    Stethoscope,
+} from 'lucide-react';
 import { db } from '../config/firebase';
-import { collection, query, where, getDocs, orderBy, limit } from 'firebase/firestore';
-import { Users, Banknote, AlertTriangle, Calendar, Plus, UserPlus, FileText } from 'lucide-react';
-import { formatCurrency } from '../utils/formatters';
-import { useNavigate } from 'react-router-dom';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area } from 'recharts';
+import { useAuth } from '../contexts/AuthContext';
+import useClinicSchedule from '../hooks/useClinicSchedule';
 import Loader from '../components/Loader';
+import { formatCurrency } from '../utils/formatters';
+import { clinicDate, minuteTime, STATUS_LABELS } from '../utils/scheduling';
+import { dashboardSnapshot, draftResumePath } from '../utils/dashboard';
+
+const EMPTY_SUPPORTING_DATA = { visits: [], drafts: [], inventory: [], dispensings: [] };
+
+function appointmentPath(appointment) {
+    if (appointment.status !== 'in_progress') return '/today';
+    const params = new URLSearchParams({ patientId: appointment.patientId, appointmentId: appointment.id });
+    return `/visits/new?${params.toString()}`;
+}
+
+function AttentionCard({ icon, tone, count, title, detail, to, action }) {
+    return <Link className={`attention-card tone-${tone}`} to={to}>
+        <div className="attention-card-icon">{createElement(icon, { size: 20, 'aria-hidden': true })}</div>
+        <div className="min-w-0"><div className="attention-card-heading"><strong>{count}</strong><span>{title}</span></div><p>{detail}</p></div>
+        <span className="attention-card-action">{action}<ArrowRight size={16} aria-hidden="true" /></span>
+    </Link>;
+}
 
 export default function Dashboard() {
-    const navigate = useNavigate();
-    const [stats, setStats] = useState({
-        todayPatients: 0,
-        todayRevenue: 0,
-        todayVisitsList: [],
-        lowStockCount: 0,
-        pendingFollowups: 0,
-        todayFollowupsList: [],
-        upcomingFollowupsList: [],
-        chartData: []
-    });
-    const [loading, setLoading] = useState(true);
+    const today = clinicDate();
+    const schedule = useClinicSchedule(today);
+    const { userName } = useAuth();
+    const [supporting, setSupporting] = useState(EMPTY_SUPPORTING_DATA);
+    const [supportingLoading, setSupportingLoading] = useState(true);
+    const [supportingError, setSupportingError] = useState(false);
+    const [retry, setRetry] = useState(0);
 
     useEffect(() => {
-        const fetchStats = async () => {
+        let active = true;
+        setSupportingLoading(true);
+        (async () => {
             try {
-                // Fix Date Logic: Use manual YYYY-MM-DD construction to strictly match input type="date" values
-                const getLocalYYYYMMDD = (d) => {
-                    const year = d.getFullYear();
-                    const month = String(d.getMonth() + 1).padStart(2, '0');
-                    const day = String(d.getDate()).padStart(2, '0');
-                    return `${year}-${month}-${day}`;
-                };
-
-                const today = new Date();
-                const todayStr = getLocalYYYYMMDD(today);
-
-                // 1. Today's Visits & Revenue
-                const visitsRef = collection(db, 'visits');
-                const visitsQuery = query(visitsRef, where('date', '==', todayStr));
-                const visitsSnapshot = await getDocs(visitsQuery);
-
-                let revenue = 0;
-                const visitsList = [];
-
-                for (const docSnap of visitsSnapshot.docs) {
-                    const data = docSnap.data();
-                    revenue += Number(data.cost || 0);
-
-                    visitsList.push({
-                        id: docSnap.id,
-                        ...data
-                    });
-                }
-
-                // Fetch patient names
-                const patientsSnapshot = await getDocs(collection(db, 'patients'));
-                const patientsMap = {};
-                patientsSnapshot.forEach(doc => {
-                    patientsMap[doc.id] = doc.data().name;
+                const [visitSnapshot, draftSnapshot, inventorySnapshot, dispensingSnapshot] = await Promise.all([
+                    getDocs(query(collection(db, 'visits'), orderBy('date', 'desc'), limit(50))),
+                    getDocs(query(collection(db, 'visitDrafts'), orderBy('updatedAt', 'desc'), limit(20))),
+                    getDocs(collection(db, 'inventory')),
+                    getDocs(collection(db, 'dispensings')),
+                ]);
+                if (!active) return;
+                setSupporting({
+                    visits: visitSnapshot.docs.map(item => ({ id: item.id, ...item.data() })),
+                    drafts: draftSnapshot.docs.map(item => ({ id: item.id, ...item.data() })),
+                    inventory: inventorySnapshot.docs.map(item => ({ id: item.id, ...item.data() })),
+                    dispensings: dispensingSnapshot.docs.map(item => ({ id: item.id, ...item.data() })),
                 });
-
-                const enrichedVisits = visitsList.map(v => ({
-                    ...v,
-                    patientName: patientsMap[v.patientId] || 'Unknown'
-                })).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
-
-                // 2. Low Stock
-                const inventoryRef = collection(db, 'inventory');
-                const inventorySnapshot = await getDocs(inventoryRef);
-                let lowStock = 0;
-                inventorySnapshot.forEach(doc => {
-                    const data = doc.data();
-                    if (Number(data.stock) <= Number(data.lowStockThreshold || 5)) {
-                        lowStock++;
-                    }
-                });
-
-                // 3. Follow-ups
-                // A. Today's Consultations (Follow-ups due today)
-                const followupsRef = collection(db, 'followups');
-                const todayFollowupsQuery = query(
-                    followupsRef,
-                    where('date', '==', todayStr)
-                    // Removed status filter to show both pending and completed
-                    // Note: Sorting by time requires a composite index (date, time). 
-                    // Can sort client-side to avoid index creation for now.
-                );
-                const todayFollowupsSnapshot = await getDocs(todayFollowupsQuery);
-
-                const todayFollowupsList = [];
-                for (const doc of todayFollowupsSnapshot.docs) {
-                    const data = doc.data();
-                    let patientName = 'Unknown';
-                    if (data.patientId) {
-                        patientName = patientsMap[data.patientId] || 'Unknown';
-                    }
-                    todayFollowupsList.push({ id: doc.id, patientName, ...data });
-                }
-                // Sort by time
-                todayFollowupsList.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
-
-                // B. Upcoming Follow-ups (Future)
-                // Note: Simplified query to avoid Need for Composite Index (Date + Status).
-                // We query by Date range (which is indexed by default) and filter Status client-side.
-                const upcomingFollowupsQuery = query(
-                    followupsRef,
-                    where('date', '>', todayStr),
-                    orderBy('date', 'asc'),
-                    limit(20) // Fetch slightly more to account for non-pending ones
-                );
-
-                let upcomingFollowupsList = [];
-                try {
-                    const upcomingFollowupsSnapshot = await getDocs(upcomingFollowupsQuery);
-                    const allFutureDocs = upcomingFollowupsSnapshot.docs.map(doc => ({
-                        id: doc.id,
-                        patientName: patientsMap[doc.data().patientId] || 'Unknown',
-                        ...doc.data()
-                    }));
-
-                    // Client-side filtering for status='pending'
-                    upcomingFollowupsList = allFutureDocs.filter(item => item.status === 'pending').slice(0, 5);
-                } catch (err) {
-                    console.error("Error fetching upcoming follow-ups:", err);
-                    // Fallback to empty list so we don't crash the whole dashboard
-                }
-
-                // 4. Chart Data (Last 7 Days)
-                const chartData = [];
-                for (let i = 6; i >= 0; i--) {
-                    const d = new Date();
-                    d.setDate(d.getDate() - i);
-                    const dateStr = getLocalYYYYMMDD(d);
-
-                    // Note: In a real app, optimize this to one query for range instead of 7 queries
-                    const dayQuery = query(visitsRef, where('date', '==', dateStr));
-                    const daySnapshot = await getDocs(dayQuery);
-
-                    let dayRevenue = 0;
-                    daySnapshot.forEach(doc => {
-                        dayRevenue += Number(doc.data().cost || 0);
-                    });
-
-                    chartData.push({
-                        name: d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }),
-                        revenue: dayRevenue,
-                        patients: daySnapshot.size
-                    });
-                }
-
-                setStats({
-                    todayPatients: visitsSnapshot.size,
-                    todayRevenue: revenue,
-                    todayVisitsList: enrichedVisits,
-                    lowStockCount: lowStock,
-                    pendingFollowups: todayFollowupsList.length + upcomingFollowupsList.length,
-                    todayFollowupsList,
-                    upcomingFollowupsList,
-                    chartData
-                });
-            } catch (error) {
-                console.error("Error fetching dashboard stats:", error);
+                setSupportingError(false);
+            } catch {
+                if (active) setSupportingError(true);
             } finally {
-                setLoading(false);
+                if (active) setSupportingLoading(false);
             }
-        };
+        })();
+        return () => { active = false; };
+    }, [retry]);
 
-        fetchStats();
-    }, []);
+    const summary = useMemo(() => dashboardSnapshot({
+        appointments: schedule.appointments,
+        followups: schedule.followups,
+        today,
+        ...supporting,
+    }), [schedule.appointments, schedule.followups, supporting, today]);
+    const patientById = useMemo(() => new Map(schedule.patients.map(patient => [patient.id, patient])), [schedule.patients]);
+    const displayDate = new Date(`${today}T00:00:00`).toLocaleDateString('en-GB', {
+        weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+    });
+    const firstName = (userName || '').trim().split(/\s+/)[0];
+    const ready = !schedule.loading && !supportingLoading;
+    const hasAttention = summary.drafts.length || summary.dispensingAttention.length || summary.dueReviews.length || summary.lowStock.length;
 
-    if (loading) {
-        return <Loader text="Loading dashboard..." />;
+    function retryAll() {
+        schedule.retry();
+        setRetry(value => value + 1);
     }
 
-    const widgets = [
-        {
-            label: "Today's Patients",
-            value: stats.todayPatients,
-            icon: Users,
-            color: "text-blue-600",
-            bg: "bg-blue-50",
-            border: "border-blue-100",
-            link: "/visits"
-        },
-        {
-            label: "Revenue Today",
-            value: formatCurrency(stats.todayRevenue),
-            icon: Banknote,
-            color: "text-emerald-600",
-            bg: "bg-emerald-50",
-            border: "border-emerald-100",
-            link: "/visits"
-        },
-        {
-            label: "Low Stock Alerts",
-            value: stats.lowStockCount,
-            icon: AlertTriangle,
-            color: "text-amber-600",
-            bg: "bg-amber-50",
-            border: "border-amber-100",
-            link: "/inventory",
-            alert: stats.lowStockCount > 0
-        },
-        {
-            label: "Reviews due today",
-            value: stats.todayFollowupsList.length,
-            icon: Calendar,
-            color: "text-purple-600",
-            bg: "bg-purple-50",
-            border: "border-purple-100",
-            link: "#expected-consultations" // Internal link anchor
-        }
-    ];
+    return <div className="page-shell dashboard-page">
+        <header className="page-header">
+            <div><p className="page-kicker">Clinic overview</p><h1>{firstName ? `Good day, ${firstName}` : 'Clinic overview'}</h1>
+                <p className="page-description">Start with today’s care, then close the work that still needs attention.</p></div>
+            <div className="date-chip"><CalendarDays size={18} aria-hidden="true" /><span>{displayDate}</span></div>
+        </header>
 
-    return (
-        <div className="space-y-8">
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                <div>
-                    <h1 className="text-3xl font-bold text-slate-900 tracking-tight mb-1">Dashboard</h1>
-                    <p className="text-slate-500">Overview of your clinic's performance today.</p>
-                </div>
-                <div className="text-sm font-medium text-slate-500 bg-white px-4 py-2 rounded-xl shadow-sm border border-slate-200/60">
-                    {new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
-                </div>
+        <section className="dashboard-command" aria-label="Quick actions">
+            <div><p className="page-kicker">Primary workspace</p><h2>Run the clinic day from Today</h2><p>See who is expected, mark arrivals, start consultations and manage working hours.</p></div>
+            <div className="dashboard-command-actions">
+                <Link className="btn btn-primary" to="/today"><CalendarDays size={18} />Open Today</Link>
+                <Link className="btn btn-secondary" to="/patients"><Search size={18} />Find patient</Link>
+                <Link className="btn btn-secondary" to="/visits/new"><Stethoscope size={18} />New consultation</Link>
             </div>
+        </section>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                {widgets.map((widget, index) => (
-                    <div
-                        key={index}
-                        onClick={() => navigate(widget.link)}
-                        className={`card p-6 flex items-start justify-between hover:-translate-y-1 transition-all duration-300 cursor-pointer group ${widget.alert ? 'ring-2 ring-amber-400 ring-offset-2' : ''}`}
-                    >
-                        <div>
-                            <p className="text-slate-500 font-medium text-sm uppercase tracking-wider mb-2">{widget.label}</p>
-                            <h3 className="text-3xl font-bold text-slate-800 font-heading tracking-tight">{widget.value}</h3>
-                        </div>
-                        <div className={`p-3 rounded-xl ${widget.bg} ${widget.color} group-hover:scale-110 transition-transform duration-300`}>
-                            <widget.icon size={24} />
-                        </div>
-                    </div>
-                ))}
-            </div>
+        {(schedule.error || supportingError) && <section className="workflow-error space-y-3" role="alert">
+            <p>Some clinic information could not be loaded. Do not use the counts below until the live overview is restored.</p>
+            <button type="button" className="btn btn-secondary" onClick={retryAll}>Try again</button>
+        </section>}
+        {schedule.cached && !schedule.error && <p role="status" className="status-banner warning">Showing cached schedule information. Confirm the live connection before changing appointments.</p>}
 
-            {/* Quick Actions Section - Moved to Top */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <button
-                    onClick={() => navigate('/visits/new')}
-                    className="group p-6 bg-gradient-to-br from-blue-500 to-blue-600 rounded-2xl shadow-lg hover:shadow-xl hover:-translate-y-1 transition-all duration-300 flex items-center justify-between overflow-hidden relative"
-                >
-                    <div className="relative z-10 text-left">
-                        <h3 className="text-xl font-bold text-white mb-1">New Visit</h3>
-                        <p className="text-blue-100 text-sm">Start a consultation</p>
-                    </div>
-                    <div className="bg-white/20 p-3 rounded-xl backdrop-blur-sm group-hover:scale-110 transition-transform duration-300">
-                        <FileText className="text-white" size={28} />
-                    </div>
-                    <div className="absolute -bottom-4 -right-4 w-24 h-24 bg-white/10 rounded-full blur-2xl group-hover:bg-white/20 transition-colors duration-300"></div>
-                </button>
-
-                <button
-                    onClick={() => navigate('/patients/new')}
-                    className="group p-6 bg-gradient-to-br from-purple-500 to-purple-600 rounded-2xl shadow-lg hover:shadow-xl hover:-translate-y-1 transition-all duration-300 flex items-center justify-between overflow-hidden relative"
-                >
-                    <div className="relative z-10 text-left">
-                        <h3 className="text-xl font-bold text-white mb-1">Add Patient</h3>
-                        <p className="text-purple-100 text-sm">Register new patient</p>
-                    </div>
-                    <div className="bg-white/20 p-3 rounded-xl backdrop-blur-sm group-hover:scale-110 transition-transform duration-300">
-                        <UserPlus className="text-white" size={28} />
-                    </div>
-                    <div className="absolute -bottom-4 -right-4 w-24 h-24 bg-white/10 rounded-full blur-2xl group-hover:bg-white/20 transition-colors duration-300"></div>
-                </button>
-
-                <button
-                    onClick={() => navigate('/inventory')}
-                    className="group p-6 bg-white border border-slate-200 rounded-2xl shadow-sm hover:shadow-md hover:-translate-y-1 transition-all duration-300 flex items-center justify-between overflow-hidden relative"
-                >
-                    <div className="relative z-10 text-left">
-                        <h3 className="text-xl font-bold text-slate-800 mb-1">Inventory</h3>
-                        <p className="text-slate-500 text-sm">Manage stock & items</p>
-                    </div>
-                    <div className="bg-slate-100 p-3 rounded-xl group-hover:scale-110 transition-transform duration-300">
-                        <Banknote className="text-slate-600" size={28} />
-                    </div>
-                </button>
-            </div>
-
-            {/* Charts Section */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                <div className="card p-6">
-                    <h2 className="text-xl font-bold mb-4 text-slate-800">Revenue Trend (Last 7 Days)</h2>
-                    <div className="h-64">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <BarChart data={stats.chartData}>
-                                <CartesianGrid strokeDasharray="3 3" />
-                                <XAxis dataKey="name" />
-                                <YAxis />
-                                <Tooltip formatter={(value) => formatCurrency(value)} />
-                                <Bar dataKey="revenue" fill="#10b981" radius={[4, 4, 0, 0]} />
-                            </BarChart>
-                        </ResponsiveContainer>
-                    </div>
-                </div>
-                <div className="card p-6">
-                    <h2 className="text-xl font-bold mb-4 text-slate-800">Patient Visits (Last 7 Days)</h2>
-                    <div className="h-64">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <AreaChart data={stats.chartData}>
-                                <CartesianGrid strokeDasharray="3 3" />
-                                <XAxis dataKey="name" />
-                                <YAxis allowDecimals={false} />
-                                <Tooltip />
-                                <Area type="monotone" dataKey="patients" stroke="#3b82f6" fill="#93c5fd" />
-                            </AreaChart>
-                        </ResponsiveContainer>
-                    </div>
-                </div>
-            </div>
-
-            {/* New Section: Today's Expected Consultations & Upcoming Follow-ups */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8" id="expected-consultations">
-                <div className="card">
-                    <div className="flex justify-between items-center mb-4">
-                        <h2 className="text-xl font-bold text-slate-800">Reviews due today · not bookings</h2>
-                        <span className="bg-purple-100 text-purple-700 text-xs font-bold px-2 py-1 rounded-full">
-                            {stats.todayFollowupsList.length} Due
-                        </span>
-                    </div>
-
-                    {stats.todayFollowupsList.length > 0 ? (
-                        <div className="space-y-3">
-                            {stats.todayFollowupsList.map((item, index) => (
-                                <div key={index} className="p-4 bg-purple-50 rounded-xl border border-purple-100 flex justify-between items-center">
-                                    <div className={item.status === 'completed' ? 'opacity-60' : ''}>
-                                        <div className="flex items-center gap-2">
-                                            <span className={`font-bold text-lg ${item.status === 'completed' ? 'text-slate-500 line-through' : 'text-slate-800'}`}>
-                                                {item.patientName}
-                                            </span>
-                                            {item.time && (
-                                                <span className="text-xs font-bold bg-white px-2 py-1 rounded border border-purple-200 text-purple-600">
-                                                    {item.time}
-                                                </span>
-                                            )}
-                                        </div>
-                                        {item.notes && <p className="text-sm text-slate-600 italic">"{item.notes}"</p>}
-                                    </div>
-                                    {item.status === 'completed' ? (
-                                        <span className="bg-emerald-100 text-emerald-700 text-xs font-bold px-3 py-1 rounded-full border border-emerald-200">
-                                            Completed
-                                        </span>
-                                    ) : (
-                                        <button
-                                            onClick={() => navigate(`/visits/new?patientId=${item.patientId}&followupId=${item.id}`)}
-                                            className="btn bg-white text-purple-600 hover:bg-purple-100 border border-purple-200 text-sm py-1 px-3 shadow-sm"
-                                        >
-                                            Start Visit
-                                        </button>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-                    ) : (
-                        <div className="text-center py-8 text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                            No pending reviews due today. Open Today to see booked appointments.
-                        </div>
-                    )}
+        {!ready ? <Loader text="Preparing the clinic overview…" /> : <>
+            <section className="surface dashboard-flow" aria-labelledby="today-flow-title">
+                <div className="section-heading"><div><p className="page-kicker">Right now</p><h2 id="today-flow-title">Today’s flow</h2></div><Link className="text-action" to="/today">Open full schedule<ArrowRight size={16} /></Link></div>
+                <div className="metric-grid" aria-label="Today’s appointment status">
+                    <div className="metric"><span className="metric-value">{summary.expected}</span><span className="metric-label">Expected</span></div>
+                    <div className="metric is-waiting"><span className="metric-value">{summary.waiting}</span><span className="metric-label">Waiting</span></div>
+                    <div className="metric is-active"><span className="metric-value">{summary.inProgress}</span><span className="metric-label">In consultation</span></div>
+                    <div className="metric is-complete"><span className="metric-value">{summary.completed}</span><span className="metric-label">Completed</span></div>
                 </div>
 
-                <div className="card">
-                    <div className="flex justify-between items-center mb-4">
-                        <h2 className="text-xl font-bold text-slate-800">Upcoming Follow-ups</h2>
-                        <button onClick={() => navigate('/followups')} className="text-blue-600 text-sm font-medium hover:underline">
-                            View All
-                        </button>
-                    </div>
-
-                    {stats.upcomingFollowupsList.length > 0 ? (
-                        <div className="space-y-3">
-                            {stats.upcomingFollowupsList.map((item, index) => (
-                                <div key={index} className="flex justify-between items-center p-3 bg-white hover:bg-slate-50 rounded-lg border border-slate-100 transition-colors">
-                                    <div className="flex items-center gap-3">
-                                        <div className="bg-blue-50 text-blue-600 p-2 rounded-lg font-bold text-center min-w-[3.5rem]">
-                                            <span className="block text-xs uppercase">{new Date(item.date).toLocaleDateString('en-US', { month: 'short' })}</span>
-                                            <span className="block text-xl leading-none">{new Date(item.date).getDate()}</span>
-                                        </div>
-                                        <div>
-                                            <p className="font-bold text-slate-800">{item.patientName}</p>
-                                            <p className="text-xs text-slate-500">{new Date(item.date).toLocaleDateString('en-US', { weekday: 'long' })}</p>
-                                        </div>
-                                    </div>
-                                    {item.time && (
-                                        <span className="text-sm font-medium text-slate-500 bg-slate-100 px-2 py-1 rounded">
-                                            {item.time}
-                                        </span>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-                    ) : (
-                        <p className="text-slate-500 py-4">No upcoming follow-ups in the next few days.</p>
-                    )}
+                <div className="dashboard-agenda" aria-label="Active appointments">
+                    {summary.activeAppointments.slice(0, 4).map(appointment => {
+                        const patient = patientById.get(appointment.patientId);
+                        return <article className="dashboard-agenda-row" key={appointment.id}>
+                            <div className="dashboard-agenda-time"><Clock3 size={16} aria-hidden="true" /><strong>{minuteTime(appointment.startMinute)}</strong><span>{appointment.duration} min</span></div>
+                            <div className="min-w-0"><strong>{patient?.name || 'Patient record unavailable'}</strong><p>{appointment.kind === 'walk_in' ? 'Walk-in' : 'Appointment'} · <span className={`status-text status-${appointment.status}`}>{STATUS_LABELS[appointment.status]}</span></p></div>
+                            <Link className={appointment.status === 'in_progress' ? 'btn btn-primary' : 'btn btn-secondary'} to={appointmentPath(appointment)}>{appointment.status === 'in_progress' ? 'Resume' : 'View day'}</Link>
+                        </article>;
+                    })}
+                    {!summary.activeAppointments.length && <div className="empty-state compact"><ClipboardCheck size={22} aria-hidden="true" /><div><strong>No active appointments</strong><p>Open Today to set clinic hours, book a patient or add a walk-in.</p></div></div>}
                 </div>
+            </section>
+
+            <section aria-labelledby="attention-title">
+                <div className="section-heading"><div><p className="page-kicker">Before you finish</p><h2 id="attention-title">Needs attention</h2></div></div>
+                {!hasAttention ? <div className="status-banner success"><ClipboardCheck size={20} /><span>No unfinished consultations, due reviews, dispensing tasks or low-stock alerts.</span></div> : <div className="attention-grid">
+                    {summary.drafts.length > 0 && <AttentionCard icon={FilePenLine} tone="indigo" count={summary.drafts.length} title="unfinished" detail="Saved clinical work that has not become a completed visit." to="/visits" action="Review" />}
+                    {summary.dispensingAttention.length > 0 && <AttentionCard icon={Pill} tone="blue" count={summary.dispensingAttention.length} title="dispensing tasks" detail="Recent visits waiting for a dispensing record or treatment re-check." to={`/visits/${encodeURIComponent(summary.dispensingAttention[0].visit.id)}/dispensing`} action="Open next" />}
+                    {summary.dueReviews.length > 0 && <AttentionCard icon={ClipboardCheck} tone="rose" count={summary.dueReviews.length} title="reviews due" detail="Review tasks due today or earlier. They are not booked appointments." to="/followups" action="Open" />}
+                    {summary.lowStock.length > 0 && <AttentionCard icon={PackageSearch} tone="amber" count={summary.lowStock.length} title="low-stock items" detail="Recorded stock at or below its alert threshold." to="/inventory" action="Check" />}
+                </div>}
+            </section>
+
+            <div className="dashboard-lower-grid">
+                <section className="surface" aria-labelledby="unfinished-title">
+                    <div className="section-heading"><div><p className="page-kicker">Recovery</p><h2 id="unfinished-title">Unfinished consultations</h2></div><span className="count-badge">{summary.drafts.length}</span></div>
+                    {summary.drafts.slice(0, 3).map(draft => <article className="compact-list-row" key={draft.id}>
+                        <div className="min-w-0"><strong>{patientById.get(draft.patientId)?.name || 'Patient record unavailable'}</strong><p>{draft.appointmentId ? 'Linked appointment' : draft.mode === 'edit' ? 'Unfinished visit edit' : 'Unscheduled consultation'}</p></div>
+                        <Link className="text-action" to={draftResumePath(draft)}>Resume<ArrowRight size={16} /></Link>
+                    </article>)}
+                    {!summary.drafts.length && <div className="empty-state compact"><ClipboardCheck size={21} /><div><strong>Nothing left unfinished</strong><p>Saved drafts will appear here without being counted as completed visits.</p></div></div>}
+                    {summary.drafts.length > 3 && <Link className="text-action mt-4" to="/visits">View all unfinished work<ArrowRight size={16} /></Link>}
+                </section>
+
+                <section className="surface today-record" aria-labelledby="record-title">
+                    <div className="section-heading"><div><p className="page-kicker">Recorded today</p><h2 id="record-title">Completed care</h2></div></div>
+                    <div className="record-number"><strong>{summary.todayVisits.length}</strong><span>completed {summary.todayVisits.length === 1 ? 'visit' : 'visits'}</span></div>
+                    <div className="record-charge"><span>Recorded charges</span><strong>{formatCurrency(summary.recordedTotal)}</strong></div>
+                    <p className="supporting-note">This is the value saved on clinical records, not a cash or payment reconciliation.</p>
+                    <Link className="text-action" to="/visits">Open consultation history<ArrowRight size={16} /></Link>
+                </section>
             </div>
-
-            <div className="grid grid-cols-1 gap-8">
-
-
-                <div className="card">
-                    <h2 className="text-xl font-bold mb-4">Today's Patients</h2>
-                    {stats.todayVisitsList && stats.todayVisitsList.length > 0 ? (
-                        <div className="space-y-3">
-                            {stats.todayVisitsList.map((visit, index) => (
-                                <div key={index} className="flex justify-between items-center p-3 bg-slate-50 rounded-lg border border-slate-100">
-                                    <div>
-                                        <p className="font-bold text-slate-800">{visit.patientName || 'Unknown Patient'}</p>
-                                        <p className="text-sm text-slate-500">{visit.diagnosis}</p>
-                                    </div>
-                                    <div className="text-right">
-                                        <p className="font-bold text-slate-700">{visit.time || 'N/A'}</p>
-                                        <p className="text-sm text-emerald-600 font-medium">{formatCurrency(visit.cost)}</p>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    ) : (
-                        <p className="text-slate-500">No patients visited today.</p>
-                    )}
-                </div>
-            </div>
-        </div>
-    );
+        </>}
+    </div>;
 }

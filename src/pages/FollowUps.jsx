@@ -70,20 +70,18 @@ export default function FollowUps() {
     };
 
     return (
-        <div className="space-y-6">
-            <div className="workflow-header"><div><h1 className="text-3xl font-bold text-slate-800">Follow-ups</h1><p className="text-slate-600">Review tasks, not reserved appointments. A due date does not guarantee a booking.</p></div><Link className="btn btn-secondary" to="/today">Open appointment schedule</Link></div>
+        <div className="page-shell">
+            <div className="workflow-header"><div><p className="workflow-eyebrow">Care planning</p><h1>Follow-ups</h1><p className="text-slate-600">Review tasks, not reserved appointments. A due date does not guarantee a booking.</p></div><Link className="btn btn-secondary" to="/today">Open appointment schedule</Link></div>
 
-            {error ? <div role="alert" className="card space-y-3"><p>Follow-ups could not be loaded.</p><button onClick={fetchFollowUps} className="btn btn-secondary">Try again</button></div> : loading ? (
+            {error ? <div role="alert" className="workflow-error space-y-3"><p>Follow-ups could not be loaded. Do not assume there are no reviews due.</p><button onClick={fetchFollowUps} className="btn btn-secondary">Try again</button></div> : loading ? (
                 <Loader text="Loading follow-ups..." />
             ) : (
                 <div className="grid gap-4">
                     {followUps.length === 0 ? (
-                        <div className="text-center py-8 text-slate-500 text-lg">
-                            No pending follow-ups.
-                        </div>
+                        <div className="empty-state"><CheckCircle size={22} /><div><strong>No pending follow-ups</strong><p>New review plans will appear here after a consultation is completed.</p></div></div>
                     ) : (
                         followUps.map(item => (
-                            <div key={item.id} className="card p-6 flex flex-col md:flex-row justify-between items-center gap-4 hover:shadow-md transition-shadow">
+                            <div key={item.id} className="card flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                                 <div className="flex-1">
                                     <div className="flex items-center gap-2 mb-2">
                                         <Calendar className="text-primary" size={24} />
@@ -110,7 +108,7 @@ export default function FollowUps() {
                                     </Link>
                                     <button
                                         disabled={Boolean(completing)} onClick={() => markAsComplete(item.id)}
-                                        className="btn bg-emerald-100 text-emerald-700 hover:bg-emerald-200 flex items-center gap-2 px-4 py-2 rounded-lg font-medium"
+                                        className="btn btn-secondary"
                                     >
                                         <CheckCircle size={20} />
                                         Mark Done
