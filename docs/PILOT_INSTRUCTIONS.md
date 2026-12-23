@@ -1,6 +1,6 @@
 # Supported single-doctor pilot
 
-The 16 September 2026 release is preserved in commit `a8bb6c7`. Unfinished consultations and dispensing are now separate workflows; see [implementation details](IMPLEMENTATION_04.md) and [release verification](RELEASE.md).
+The 16 September 2026 release is preserved in commit `ace8a70`. Unfinished consultations and dispensing are now separate workflows; see [implementation details](IMPLEMENTATION_04.md) and [release verification](RELEASE.md).
 
 ## Three checks still required before calling the pilot ready
 
