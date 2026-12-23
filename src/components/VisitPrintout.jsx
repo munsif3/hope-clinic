@@ -51,7 +51,7 @@ export default function VisitPrintout({ visit, patient, onBack, clinicAddress, c
                                 <th className="py-2 pr-4 font-semibold w-24">Dosage</th>
                                 <th className="py-2 pr-4 font-semibold w-24">Freq</th>
                                 <th className="py-2 font-semibold w-24">Duration</th>
-                                <th className="py-2 font-semibold w-16 text-right">Qty</th>
+                                <th className="py-2 font-semibold w-20 text-right">Planned qty</th>
                             </tr>
                         </thead>
                         <tbody className="text-slate-800">

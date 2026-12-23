@@ -56,6 +56,7 @@ export function validateVisit(form) {
     if (!Array.isArray(form.prescriptions) || !Array.isArray(form.investigations)) return 'The treatment format cannot be edited safely. Open the original record.';
     for (const item of form.prescriptions) {
         if (!item || typeof item !== 'object' || !item.name?.trim()) return 'Enter a medicine name for every prescription, or remove the empty row.';
+        if (!item.dosage?.trim() || !item.frequency?.trim() || !item.duration?.trim()) return 'Enter the dose, frequency, and duration for every medicine before clinical review.';
         if (item.quantity !== '' && item.quantity != null && (!Number.isFinite(Number(item.quantity)) || Number(item.quantity) < 0)) return 'Medicine quantities must be valid, non-negative numbers.';
     }
     if (form.investigations.some(item => typeof item !== 'string' || !item.trim())) return 'Enter each investigation, or remove the empty row.';

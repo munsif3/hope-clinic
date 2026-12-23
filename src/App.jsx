@@ -17,6 +17,7 @@ import Inventory from './pages/Inventory';
 import InventoryForm from './pages/InventoryForm';
 import FollowUps from './pages/FollowUps';
 import Today from './pages/Today';
+import DispensingForm from './pages/DispensingForm';
 import AppUpdateNotice from './components/AppUpdateNotice';
 
 function App() {
@@ -42,6 +43,7 @@ function App() {
               <Route path="visits/new" element={<VisitForm />} />
               <Route path="visits/:id/edit" element={<VisitForm />} />
               <Route path="visits/:id/print" element={<PrintVisit />} />
+              <Route path="visits/:id/dispensing" element={<DispensingForm />} />
               <Route path="inventory" element={<Inventory />} />
               <Route path="inventory/new" element={<InventoryForm />} />
               <Route path="inventory/:id/edit" element={<InventoryForm />} />

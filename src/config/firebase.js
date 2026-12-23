@@ -1,6 +1,6 @@
 import { initializeApp } from "firebase/app";
 import { getAuth, connectAuthEmulator } from "firebase/auth";
-import { initializeFirestore, persistentLocalCache, memoryLocalCache, connectFirestoreEmulator } from "firebase/firestore";
+import { initializeFirestore, memoryLocalCache, connectFirestoreEmulator } from "firebase/firestore";
 
 // Firebase configuration from environment variables
 const firebaseConfig = {
@@ -18,9 +18,12 @@ const useEmulators = import.meta.env.DEV && import.meta.env.VITE_USE_EMULATORS =
 const app = initializeApp(useEmulators
     ? { projectId: 'demo-hope-clinic', apiKey: 'demo-key', authDomain: 'localhost' }
     : firebaseConfig);
+// Firebase Auth's browser default keeps the approved account signed in until
+// explicit sign-out. Firestore uses memory-only caching so clinical records
+// are not retained in browser storage after the app is closed.
 export const auth = getAuth(app);
 export const db = initializeFirestore(app, {
-    localCache: useEmulators ? memoryLocalCache() : persistentLocalCache()
+    localCache: memoryLocalCache()
 });
 
 

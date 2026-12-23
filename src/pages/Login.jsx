@@ -34,27 +34,27 @@ export default function Login() {
     };
 
     return (
-        <div className="min-h-screen flex items-center justify-center bg-slate-100">
-            <div className="card w-full max-w-md p-8 shadow-lg">
+        <div className="login-shell">
+            <div className="login-card">
                 <div className="flex flex-col items-center gap-4 mb-8">
-                    <div className="bg-primary/10 p-3 rounded-2xl">
-                        <img src="/logo.png" alt="Hope Clinic" className="w-12 h-12" />
+                    <div className="login-mark">
+                        <img src="/logo.png" alt="" className="w-14 h-14 object-contain" />
                     </div>
                     <div className="text-center">
-                        <h1 className="text-3xl font-bold text-slate-900 tracking-tight font-heading leading-none">Hope Clinic</h1>
-                        <span className="text-sm text-primary font-medium tracking-wider uppercase">Management Portal</span>
+                        <h1 className="text-3xl font-semibold text-slate-900 tracking-tight">Hope Clinic</h1>
+                        <p className="text-sm text-slate-500 mt-2">Sign in to the clinical workspace</p>
                     </div>
                 </div>
 
                 {error && (
-                    <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-6 text-center">
+                    <div role="alert" className="workflow-error mb-6 text-center">
                         {error}
                     </div>
                 )}
 
                 <form onSubmit={handleLogin} className="space-y-6">
                     <div>
-                        <label className="block text-slate-700 text-lg font-medium mb-2" htmlFor="email">
+                        <label className="block text-slate-700 font-semibold mb-2" htmlFor="email">
                             Email Address
                         </label>
                         <input
@@ -64,12 +64,13 @@ export default function Login() {
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
                             required
-                            placeholder="doctor@hopeclinic.com"
+                            autoComplete="username"
+                            placeholder="name@example.com"
                         />
                     </div>
 
                     <div>
-                        <label className="block text-slate-700 text-lg font-medium mb-2" htmlFor="password">
+                        <label className="block text-slate-700 font-semibold mb-2" htmlFor="password">
                             Password
                         </label>
                         <input
@@ -79,6 +80,7 @@ export default function Login() {
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
                             required
+                            autoComplete="current-password"
                             placeholder="••••••••"
                         />
                     </div>
@@ -86,7 +88,7 @@ export default function Login() {
                     <button
                         type="submit"
                         disabled={loading}
-                        className="w-full btn btn-primary text-xl py-4 mt-4"
+                        className="w-full btn btn-primary mt-4"
                     >
                         {loading ? 'Logging in...' : 'Log In'}
                     </button>

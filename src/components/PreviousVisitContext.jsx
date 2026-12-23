@@ -17,7 +17,7 @@ export default function PreviousVisitContext({ patient, history, onReuse, disabl
                 <section className="space-y-3 border-t border-slate-200 pt-4">
                     <h3>Previous consultation</h3><p className="text-sm text-slate-600">{formatDate(latest.date)} {latest.time || ''}</p>
                     {candidates.some(reusablePrescription) && <details><summary>Review treatment for reuse</summary>
-                        <div className="space-y-3 mt-3"><p className="text-sm text-slate-600">Select medicines to review for this encounter. Stock links and dispensed quantities are not copied.</p>
+                        <div className="space-y-3 mt-3"><p className="text-sm text-slate-600">Select medicines to review for this encounter. Stock links and previous quantities are not copied.</p>
                             {candidates.map((item, index) => reusablePrescription(item) && <label className="flex gap-2 items-start" key={index}>
                                 <input type="checkbox" disabled={disabled} checked={selected.includes(index)}
                                     onChange={event => setSelected(previous => event.target.checked ? [...previous, index] : previous.filter(value => value !== index))} />

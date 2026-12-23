@@ -11,6 +11,7 @@ import PatientSafetySummary from '../components/PatientSafetySummary';
 import PatientAppointments from '../components/PatientAppointments';
 import { patientIdentity } from '../utils/patients';
 import { compareVisits } from '../utils/consultations';
+import DispensingStatus from '../components/DispensingStatus';
 
 export default function PatientDetails() {
     const { id } = useParams();
@@ -20,6 +21,7 @@ export default function PatientDetails() {
 function PatientRecord({ id }) {
     const [patient, setPatient] = useState(null);
     const [visits, setVisits] = useState([]);
+    const [dispensings, setDispensings] = useState(new Map());
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(false);
 
@@ -39,7 +41,10 @@ function PatientRecord({ id }) {
                     collection(db, 'visits'),
                     where('patientId', '==', id)
                 );
-                const visitsSnapshot = await getDocs(visitsQuery);
+                const [visitsSnapshot, dispensingSnapshot] = await Promise.all([
+                    getDocs(visitsQuery),
+                    getDocs(query(collection(db, 'dispensings'), where('patientId', '==', id))),
+                ]);
                 const visitsData = visitsSnapshot.docs
                     .map(doc => ({
                         id: doc.id,
@@ -48,6 +53,7 @@ function PatientRecord({ id }) {
                     .sort(compareVisits);
 
                 setVisits(visitsData);
+                setDispensings(new Map(dispensingSnapshot.docs.map(item => [item.id, { id: item.id, ...item.data() }])));
             } catch {
                 setError(true);
             } finally {
@@ -143,7 +149,7 @@ function PatientRecord({ id }) {
                 ) : (
                     <div className="space-y-4">
                         {visits.map(visit => (
-                            <div key={visit.id} className="card p-6 hover:shadow-md transition-shadow border-l-4 border-l-blue-500">
+                            <div key={visit.id} className="card border-l-4 border-l-teal-600">
                                 <div className="flex flex-wrap gap-3 justify-between items-start mb-4">
                                     <div className="flex items-center gap-2 text-slate-500 font-medium">
                                         <Calendar size={20} />
@@ -151,10 +157,10 @@ function PatientRecord({ id }) {
                                         {visit.time && <span className="text-slate-400">at {visit.time}</span>}
                                     </div>
                                     <div className="flex gap-2">
-                                        <Link to={`/visits/${visit.id}/print`} className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-full transition-colors" title="Print Visit">
+                                        <Link aria-label="Print Visit" to={`/visits/${visit.id}/print`} className="icon-button text-slate-500 hover:text-primary" title="Print Visit">
                                             <Printer size={20} />
                                         </Link>
-                                        <Link to={`/visits/${visit.id}/edit`} className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-full transition-colors" title="Edit Visit">
+                                        <Link aria-label="Edit Visit" to={`/visits/${visit.id}/edit`} className="icon-button text-slate-500 hover:text-primary" title="Edit Visit">
                                             <Edit size={20} />
                                         </Link>
                                     </div>
@@ -180,6 +186,7 @@ function PatientRecord({ id }) {
                                     )}
 
                                     <VisitTreatment visit={visit} />
+                                    <DispensingStatus visit={visit} dispensing={dispensings.get(visit.id)} />
                                     {visit.patientInstructions && <div className="whitespace-pre-wrap"><span className="font-bold">Patient instructions: </span>{visit.patientInstructions}</div>}
 
                                     {visit.nextVisitDate && (

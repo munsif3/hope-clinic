@@ -20,8 +20,8 @@ export default function Patients() {
         return () => { active = false; };
     }, [retry]);
     const matches = patients.filter(patient => matchesPatient(patient, search));
-    return <div className="space-y-5">
-        <header className="workflow-header"><div><h1>Patients</h1><p className="text-slate-600">Find the patient, review their history, and continue to care.</p></div>
+    return <div className="page-shell">
+        <header className="workflow-header"><div><p className="workflow-eyebrow">Patient records</p><h1>Patients</h1><p className="text-slate-600">Find the patient, review their history, and continue to care.</p></div>
             <Link to="/patients/new?startVisit=1" className="btn btn-primary"><UserPlus size={20} />Register & start visit</Link></header>
         <label className="workflow-field">Search patients<input type="search" className="input" value={search} onChange={event => setSearch(event.target.value)} placeholder="Name, contact or record ID" /></label>
         {loading ? <Loader text="Loading patients…" /> : error ? <section role="alert" className="workflow-panel space-y-3"><p>Patients could not be loaded.</p>

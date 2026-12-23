@@ -23,6 +23,10 @@ service cloud.firestore {
       return isDoctor() || isAssistant();
     }
 
+    function clinicUserName() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.name;
+    }
+
     match /users/{userId} {
       allow read: if isAuthenticated() && (request.auth.uid == userId || hasClinicAccess());
       // Only doctor can manage users, or user can read their own profile
@@ -37,11 +41,107 @@ service cloud.firestore {
 
     match /visits/{id} {
       allow read: if hasClinicAccess();
-      allow create: if hasClinicAccess() && validVisitAppointment(id);
-      allow update: if hasClinicAccess()
+      allow create: if isDoctor() && validVisitAppointment(id)
+                    && request.resource.data.createdBy == request.auth.uid
+                    && request.resource.data.updatedBy == request.auth.uid
+                    && request.resource.data.clinicianId == request.auth.uid
+                    && request.resource.data.clinicianName == clinicUserName()
+                    && ((request.resource.data.get('clinicalRevision', 0) == 1 && request.resource.data.get('dispensingWorkflowVersion', 0) == 1)
+                        || (request.resource.data.get('clinicalRevision', 0) == 0 && request.resource.data.get('dispensingWorkflowVersion', 0) == 0));
+      allow update: if isDoctor()
                     && request.resource.data.get('appointmentId', '') == resource.data.get('appointmentId', '')
+                    && request.resource.data.get('clinicianId', '') == resource.data.get('clinicianId', '')
+                    && request.resource.data.get('clinicianName', '') == resource.data.get('clinicianName', '')
+                    && request.resource.data.updatedBy == request.auth.uid
+                    && ((resource.data.get('dispensingWorkflowVersion', 0) == 0
+                         && ((request.resource.data.get('clinicalRevision', 0) == 0 && request.resource.data.get('dispensingWorkflowVersion', 0) == 0)
+                             || (request.resource.data.get('clinicalRevision', 0) == 1 && request.resource.data.get('dispensingWorkflowVersion', 0) == 1)))
+                        || (resource.data.get('dispensingWorkflowVersion', 0) == 1
+                            && request.resource.data.get('dispensingWorkflowVersion', 0) == 1
+                            && request.resource.data.get('clinicalRevision', 0) == resource.data.get('clinicalRevision', 0) + 1))
                     && validVisitAppointment(id);
       allow delete: if isDoctor() && resource.data.get('appointmentId', '') == '';
+    }
+
+    function validDraftAppointment(d) {
+      return d.appointmentId == '' || (
+        get(/databases/$(database)/documents/appointments/$(d.appointmentId)).data.visitId == d.visitId
+        && get(/databases/$(database)/documents/appointments/$(d.appointmentId)).data.patientId == d.patientId
+        && get(/databases/$(database)/documents/appointments/$(d.appointmentId)).data.status == 'in_progress');
+    }
+    function draftShape(d) {
+      return d.keys().hasOnly(['visitId', 'mode', 'patientId', 'appointmentId', 'triggeringFollowupId', 'baseVisitRevision', 'form', 'revision',
+                              'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'updatedByName'])
+        && d.visitId is string && d.visitId.size() > 0 && d.mode in ['new', 'edit']
+        && d.patientId is string && d.patientId.size() > 0 && d.appointmentId is string
+        && d.triggeringFollowupId is string && (d.baseVisitRevision == null || d.baseVisitRevision is string)
+        && d.form is map
+        && d.form.keys().hasOnly(['patientId', 'date', 'time', 'complaint', 'diagnosis', 'notes', 'patientInstructions',
+                                  'prescriptions', 'investigations', 'consultationFee', 'medicineFee', 'nextVisitDate', 'nextVisitTime'])
+        && d.form.patientId == d.patientId && d.form.date is string && d.form.time is string
+        && d.form.complaint is string && d.form.diagnosis is string && d.form.notes is string && d.form.patientInstructions is string
+        && d.form.prescriptions is list && d.form.investigations is list
+        && (d.form.consultationFee is string || d.form.consultationFee is number)
+        && (d.form.medicineFee is string || d.form.medicineFee is number)
+        && d.form.nextVisitDate is string && d.form.nextVisitTime is string
+        && d.revision is int && d.revision >= 0 && d.updatedAt == request.time
+        && d.updatedBy == request.auth.uid && d.updatedByName is string
+        && exists(/databases/$(database)/documents/patients/$(d.patientId)) && validDraftAppointment(d);
+    }
+    match /visitDrafts/{id} {
+      allow read: if hasClinicAccess();
+      allow create: if hasClinicAccess() && draftShape(request.resource.data)
+        && request.resource.data.revision == 0 && request.resource.data.createdAt == request.time
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if hasClinicAccess() && draftShape(request.resource.data)
+        && request.resource.data.revision == resource.data.revision + 1
+        && request.resource.data.visitId == resource.data.visitId && request.resource.data.mode == resource.data.mode
+        && request.resource.data.patientId == resource.data.patientId && request.resource.data.appointmentId == resource.data.appointmentId
+        && request.resource.data.createdAt == resource.data.createdAt && request.resource.data.createdBy == resource.data.createdBy;
+      allow delete: if hasClinicAccess() && (isDoctor() || resource.data.createdBy == request.auth.uid);
+    }
+
+    function dispensingShape(d) {
+      return d.keys().hasOnly(['visitId', 'patientId', 'clinicalRevision', 'items', 'status', 'revision', 'lastOperationId',
+                              'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'updatedByName'])
+        && d.visitId is string && d.visitId.size() > 0 && d.patientId is string && d.patientId.size() > 0
+        && d.clinicalRevision is int && d.clinicalRevision >= 0 && d.items is list
+        && d.status in ['dispensed', 'reversed', 'not_dispensed'] && d.revision is int && d.revision >= 0
+        && d.lastOperationId is string && d.lastOperationId.size() > 0
+        && d.updatedAt == request.time && d.updatedBy == request.auth.uid && d.updatedByName == clinicUserName();
+    }
+    match /dispensings/{id} {
+      allow read: if hasClinicAccess();
+      allow create: if isDoctor() && dispensingShape(request.resource.data)
+        && request.resource.data.visitId == id && request.resource.data.revision == 0
+        && request.resource.data.createdAt == request.time && request.resource.data.createdBy == request.auth.uid
+        && get(/databases/$(database)/documents/visits/$(id)).data.patientId == request.resource.data.patientId
+        && getAfter(/databases/$(database)/documents/dispensingOperations/$(request.resource.data.lastOperationId)).data.visitId == id;
+      allow update: if isDoctor() && dispensingShape(request.resource.data)
+        && request.resource.data.visitId == resource.data.visitId && request.resource.data.patientId == resource.data.patientId
+        && request.resource.data.revision == resource.data.revision + 1
+        && request.resource.data.createdAt == resource.data.createdAt && request.resource.data.createdBy == resource.data.createdBy
+        && getAfter(/databases/$(database)/documents/dispensingOperations/$(request.resource.data.lastOperationId)).data.visitId == id;
+      allow delete: if false;
+    }
+    function dispensingOperationShape(d) {
+      return d.keys().hasOnly(['visitId', 'patientId', 'fingerprint', 'type', 'status', 'previousRevision', 'nextRevision',
+                              'previousItems', 'nextItems', 'stockChanges', 'clinicalRevision', 'reviewed',
+                              'createdAt', 'createdBy', 'createdByName'])
+        && d.visitId is string && d.patientId is string && d.fingerprint is string
+        && d.type in ['record', 'correction', 'reversal'] && d.status in ['dispensed', 'reversed', 'not_dispensed']
+        && (d.previousRevision == null || d.previousRevision is int) && d.nextRevision is int
+        && d.previousItems is list && d.nextItems is list && d.stockChanges is list
+        && d.clinicalRevision is int && d.reviewed == true
+        && d.createdAt == request.time && d.createdBy == request.auth.uid && d.createdByName == clinicUserName();
+    }
+    match /dispensingOperations/{id} {
+      allow read: if hasClinicAccess();
+      allow create: if isDoctor() && dispensingOperationShape(request.resource.data)
+        && getAfter(/databases/$(database)/documents/dispensings/$(request.resource.data.visitId)).data.lastOperationId == id
+        && getAfter(/databases/$(database)/documents/dispensings/$(request.resource.data.visitId)).data.revision == request.resource.data.nextRevision
+        && getAfter(/databases/$(database)/documents/dispensings/$(request.resource.data.visitId)).data.status == request.resource.data.status;
+      allow update, delete: if false;
     }
 
     match /inventory/{id} {

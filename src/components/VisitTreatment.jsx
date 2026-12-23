@@ -10,7 +10,7 @@ export default function VisitTreatment({ visit }) {
                         <div key={index} className="rounded-lg border border-slate-200 p-3 break-inside-avoid">
                             <p className="font-bold">{item.name}</p>
                             <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-sm mt-2">
-                                {Object.entries({ Dosage: item.dosage, Frequency: item.frequency, Duration: item.duration, Quantity: item.quantity }).map(([label, value]) => (
+                                {Object.entries({ Dosage: item.dosage, Frequency: item.frequency, Duration: item.duration, 'Planned quantity': item.quantity }).map(([label, value]) => (
                                     value !== '' && value != null && <div key={label}><dt className="text-slate-500">{label}</dt><dd>{value}</dd></div>
                                 ))}
                             </dl>

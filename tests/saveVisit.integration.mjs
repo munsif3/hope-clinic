@@ -2,7 +2,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, createUserWithEmailAndPassword } from 'firebase/auth';
-import { initializeFirestore, connectFirestoreEmulator, doc, getDoc, updateDoc, setDoc, getDocs, collection, terminate } from 'firebase/firestore';
+import { initializeFirestore, connectFirestoreEmulator, doc, getDoc, updateDoc, setDoc, getDocs, collection, serverTimestamp, terminate } from 'firebase/firestore';
 import { saveVisit } from '../src/services/saveVisit.js';
 import { savePatient } from '../src/services/savePatient.js';
 import { newVisit, visitRevision } from '../src/utils/visits.js';
@@ -41,6 +41,9 @@ async function account(role) {
 function form(overrides = {}) {
     return { ...newVisit(fixture('fixture-patient')), date: '2026-09-12', time: '17:30', diagnosis: 'Synthetic assessment', ...overrides };
 }
+function medicine(quantity) {
+    return { name: 'Synthetic Medicine', inventoryId: fixture('fixture-stock'), quantity, dosage: 'Fixture dose', frequency: 'Fixture frequency', duration: 'Fixture duration', notes: 'Fixture directions' };
+}
 function create(account, visitId, data) {
     return saveVisit(account.db, { visitId, isNew: true, form: data, user: account.user });
 }
@@ -61,37 +64,50 @@ test('unapproved authenticated account cannot read patient data or write visits'
     await assert.rejects(setDoc(doc(stranger.db, 'visits', fixture('unauthorized')), form()), { code: 'permission-denied' });
 });
 
-test('assistant can dispense stock as part of a visit but cannot change medicine pricing', async () => {
-    await create(assistant, fixture('assistant-visit'), form({ prescriptions: [{ name: 'Synthetic Medicine', inventoryId: fixture('fixture-stock'), quantity: 5 }] }));
-    assert.equal((await getDoc(doc(doctor.db, 'inventory', fixture('fixture-stock')))).data().stock, 95);
+test('assistant cannot complete clinical care or change medicine pricing', async () => {
+    await assert.rejects(create(assistant, fixture('assistant-visit'), form({ prescriptions: [medicine(5)] })), /doctor account/);
     await assert.rejects(updateDoc(doc(assistant.db, 'inventory', fixture('fixture-stock')), { sellingPrice: 999 }), { code: 'permission-denied' });
     await assert.rejects(updateDoc(doc(assistant.db, 'inventory', fixture('fixture-stock')), { stock: -1 }), { code: 'permission-denied' });
-    assert.equal((await getDoc(doc(doctor.db, 'visits', fixture('assistant-visit')))).data().clinicianName, undefined);
+    assert.equal((await getDoc(doc(doctor.db, 'visits', fixture('assistant-visit')))).exists(), false);
+    assert.equal((await getDoc(doc(doctor.db, 'inventory', fixture('fixture-stock')))).data().stock, 100);
 });
 
-test('insufficient stock rejects the whole save, preserving stock and avoiding a partial visit', async () => {
-    await assert.rejects(create(doctor, fixture('insufficient'), form({ prescriptions: [{ name: 'Synthetic Medicine', inventoryId: fixture('fixture-stock'), quantity: 1000 }] })), /not enough stock/);
-    assert.equal((await getDoc(doc(doctor.db, 'visits', fixture('insufficient')))).exists(), false);
-    assert.equal((await getDoc(doc(doctor.db, 'inventory', fixture('fixture-stock')))).data().stock, 95);
+test('clinical care saves when recorded stock is insufficient and does not mutate stock', async () => {
+    await create(doctor, fixture('insufficient'), form({ prescriptions: [medicine(1000)] }));
+    assert.equal((await getDoc(doc(doctor.db, 'visits', fixture('insufficient')))).exists(), true);
+    assert.equal((await getDoc(doc(doctor.db, 'inventory', fixture('fixture-stock')))).data().stock, 100);
+    assert.equal((await getDoc(doc(doctor.db, 'dispensings', fixture('insufficient')))).exists(), false);
 });
 
-test('stable new-visit IDs prevent a retry from saving or dispensing twice', async () => {
-    const data = form({ prescriptions: [{ name: 'Synthetic Medicine', inventoryId: fixture('fixture-stock'), quantity: 3 }], nextVisitDate: '2026-09-20' });
+test('stable new-visit IDs prevent duplicate clinical completion without touching stock', async () => {
+    const data = form({ prescriptions: [medicine(3)], nextVisitDate: '2026-09-20' });
     await create(doctor, fixture('single-save'), data);
     await assert.rejects(create(doctor, fixture('single-save'), data), /already been saved/);
-    assert.equal((await getDoc(doc(doctor.db, 'inventory', fixture('fixture-stock')))).data().stock, 92);
+    assert.equal((await getDoc(doc(doctor.db, 'inventory', fixture('fixture-stock')))).data().stock, 100);
     assert.equal((await getDoc(doc(doctor.db, 'visits', fixture('single-save')))).data().clinicianName, 'Fixture doctor');
 });
 
-test('concurrent edits cannot both apply stale stock adjustments', async () => {
+test('mixed-version cutover accepts a doctor-created legacy visit but blocks stale edits to new workflow records', async () => {
+    const legacyId = fixture('mixed-version-legacy');
+    await setDoc(doc(doctor.db, 'visits', legacyId), {
+        ...form(), consultationFee: 0, medicineFee: 0, cost: 0,
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp(), createdBy: doctor.user.uid, updatedBy: doctor.user.uid,
+        clinicianId: doctor.user.uid, clinicianName: doctor.user.name,
+    });
+    assert.equal((await getDoc(doc(doctor.db, 'visits', legacyId))).data().dispensingWorkflowVersion, undefined);
+    await assert.rejects(updateDoc(doc(doctor.db, 'visits', fixture('single-save')), {
+        diagnosis: 'Stale old-client change', updatedAt: serverTimestamp(), updatedBy: doctor.user.uid,
+    }), { code: 'permission-denied' });
+});
+
+test('concurrent clinical edits cannot both overwrite the same revision', async () => {
     const snapshot = (await getDoc(doc(doctor.db, 'visits', fixture('single-save')))).data();
     const params = { visitId: fixture('single-save'), isNew: false, expectedRevision: visitRevision(snapshot), user: doctor.user };
     const outcomes = await Promise.allSettled([4, 6].map(quantity => saveVisit(doctor.db, {
-        ...params, form: { ...snapshot, prescriptions: [{ name: 'Synthetic Medicine', inventoryId: fixture('fixture-stock'), quantity }] },
+        ...params, form: { ...snapshot, prescriptions: [medicine(quantity)] },
     })));
     assert.equal(outcomes.filter(item => item.status === 'fulfilled').length, 1);
-    const visit = (await getDoc(doc(doctor.db, 'visits', fixture('single-save')))).data();
-    assert.equal((await getDoc(doc(doctor.db, 'inventory', fixture('fixture-stock')))).data().stock, 95 - visit.prescriptions[0].quantity);
+    assert.equal((await getDoc(doc(doctor.db, 'inventory', fixture('fixture-stock')))).data().stock, 100);
 });
 
 test('editing and clearing a return update the legacy follow-up instead of duplicating it', async () => {
@@ -142,7 +158,7 @@ test('patient edits preserve legacy fields and reject stale changes', async () =
 test('reused clinical treatment saves without consuming previous dispensing stock', async () => {
     const inventoryRef = doc(doctor.db, 'inventory', fixture('fixture-stock'));
     const before = (await getDoc(inventoryRef)).data().stock;
-    const prescription = reusablePrescription({ name: 'Synthetic Medicine', dosage: 'Fixture dose', frequency: 'Fixture frequency', duration: 'Fixture duration', notes: 'Fixture directions', quantity: 7, inventoryId: fixture('fixture-stock') });
+    const prescription = reusablePrescription(medicine(7));
     const visitId = 'reuse-' + Date.now();
     await create(doctor, visitId, form({ prescriptions: [prescription] }));
     assert.equal((await getDoc(inventoryRef)).data().stock, before);

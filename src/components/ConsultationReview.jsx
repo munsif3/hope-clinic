@@ -20,7 +20,7 @@ export default function ConsultationReview({ patient, visit, loading, error, onC
                 <VisitTreatment visit={visit} />
                 {visit.prescriptions.length > 0 && <label className="flex gap-3 items-start"><input type="checkbox" required disabled={loading}
                     checked={treatmentReviewed} onChange={event => setTreatmentReviewed(event.target.checked)} />
-                    <span>I have reviewed the medicines, dose, frequency, duration, directions, and quantities for this encounter.</span></label>}
+                    <span>I have reviewed the medicines, dose, frequency, duration, directions, and planned quantities for this encounter. This saves treatment only; it does not change stock.</span></label>}
                 <section><h3>Patient instructions</h3><p className="whitespace-pre-wrap">{visit.patientInstructions || 'None entered.'}</p></section>
                 <p className="text-sm text-slate-600">Private clinical notes stay in the clinical record. Review the patient printout separately after saving.</p>
                 <p><strong>Total fees: </strong>Rs. {Number(visit.consultationFee || 0) + Number(visit.medicineFee || 0)}</p>
@@ -29,7 +29,7 @@ export default function ConsultationReview({ patient, visit, loading, error, onC
                 {error && <p role="alert" className="workflow-error">{error}</p>}
             </div>
             <footer className="flex flex-wrap gap-3 justify-end"><button type="button" className="btn btn-secondary" disabled={loading} onClick={onCancel}>Keep editing</button>
-                <button type="submit" className="btn btn-primary" disabled={loading}>{loading ? 'Saving to clinic…' : 'Save visit record'}</button></footer>
+                <button type="submit" className="btn btn-primary" disabled={loading}>{loading ? 'Saving to clinic…' : 'Complete clinical visit'}</button></footer>
         </form>
     </dialog>;
 }
