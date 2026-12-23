@@ -15,7 +15,8 @@
     "test:integration": "firebase emulators:exec --config firebase.emulator.json --project demo-hope-clinic --only auth,firestore \"node --test --test-concurrency=1 tests/*.integration.mjs\"",
     "test:browser": "node scripts/browser-checks.mjs",
     "verify": "node scripts/verify.mjs",
-    "deploy": "node scripts/assert-verified.mjs && firebase deploy --project default --only firestore:rules,firestore:indexes,hosting && node scripts/production-smoke.mjs live"
+    "deploy": "node scripts/assert-verified.mjs && firebase deploy --project default --only firestore:rules,firestore:indexes,hosting && node scripts/production-smoke.mjs live",
+    "films": "firebase emulators:exec --config firebase.emulator.json --project demo-hope-clinic --only auth,firestore \"node scripts/films/make.mjs\""
   },
   "dependencies": {
     "firebase": "^12.6.0",
